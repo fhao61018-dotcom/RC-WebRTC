@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
@@ -147,6 +148,74 @@ let role = null;
 const statusText =
     document.getElementById("status");
 
+// =================================
+// 螢幕持續喚醒功能
+// =================================
+
+let wakeLock = null;
+
+async function keepScreenOn() {
+
+    try {
+
+        if (!("wakeLock" in navigator)) {
+
+            console.log("瀏覽器不支援 Screen Wake Lock");
+
+            return;
+
+        }
+
+        // 避免重複取得喚醒鎖定
+        if (wakeLock && !wakeLock.released) {
+
+            return;
+
+        }
+
+        wakeLock = await navigator.wakeLock.request("screen");
+
+        console.log("成功：手機螢幕持續保持亮著");
+
+        wakeLock.addEventListener("release", function() {
+
+            console.log("螢幕喚醒鎖定已解除");
+
+            wakeLock = null;
+
+        });
+
+    }
+
+    catch(err) {
+
+        console.log("螢幕喚醒失敗：" + err.message);
+
+    }
+
+}
+
+// 手機回到網頁時，自動重新取得喚醒鎖定
+document.addEventListener("visibilitychange", async function() {
+
+    if (
+        document.visibilityState === "visible" &&
+        localStream &&
+        localStream.getVideoTracks().some(
+            track => track.readyState === "live"
+        )
+    ) {
+
+        await keepScreenOn();
+
+    }
+
+});
+
+// =================================
+// PeerJS 狀態
+// =================================
+
 peer.on("open", function(id) {
 
     document.getElementById("myID").textContent = id;
@@ -186,7 +255,13 @@ async function startSender() {
     document.getElementById("receiverPanel")
         .style.display = "none";
 
-    if (localStream) return;
+    if (localStream) {
+
+        await keepScreenOn();
+
+        return;
+
+    }
 
     try {
 
@@ -218,6 +293,9 @@ async function startSender() {
 
             });
 
+        // 啟動螢幕持續喚醒
+        await keepScreenOn();
+
         const video =
             document.getElementById("localVideo");
 
@@ -238,7 +316,7 @@ async function startSender() {
             (settings.frameRate || "未知");
 
         statusText.textContent =
-            "手機鏡頭已啟動";
+            "手機鏡頭已啟動，螢幕保持喚醒";
 
     }
 
@@ -469,7 +547,7 @@ function startFPSMonitor(video) {
 // 停止手機鏡頭
 // =================================
 
-function stopCamera() {
+async function stopCamera() {
 
     if (currentCall) {
 
@@ -486,6 +564,25 @@ function stopCamera() {
         );
 
         localStream = null;
+
+    }
+
+    // 解除螢幕喚醒鎖定
+    if (wakeLock) {
+
+        try {
+
+            await wakeLock.release();
+
+        }
+
+        catch(err) {
+
+            console.log("解除喚醒鎖定失敗", err);
+
+        }
+
+        wakeLock = null;
 
     }
 
