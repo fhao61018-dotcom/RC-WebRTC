@@ -5,11 +5,13 @@
 <meta charset="UTF-8">
 <meta name="viewport"
       content="width=device-width, initial-scale=1">
+
 <title>RC Car - Low Latency FPV</title>
 
 <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
 
 <style>
+
 body {
     background: #101820;
     color: white;
@@ -33,6 +35,11 @@ button {
     background: #00a987;
     color: white;
     cursor: pointer;
+}
+
+button:disabled {
+    background: #53616b;
+    cursor: not-allowed;
 }
 
 input {
@@ -66,6 +73,7 @@ video {
     color: #b8c5ce;
     font-size: 13px;
 }
+
 </style>
 </head>
 
@@ -74,13 +82,19 @@ video {
 <h2>RC CAR - WEBRTC FPV</h2>
 
 <div class="panel">
+
     <h3>連線狀態</h3>
+
     <p id="status">正在連接雲端服務...</p>
+
     <p class="small">本機 Peer ID：</p>
+
     <h3 id="myID">等待產生...</h3>
+
 </div>
 
 <div class="panel">
+
     <h3>選擇操作模式</h3>
 
     <button onclick="startReceiver()">
@@ -90,7 +104,12 @@ video {
     <button onclick="startSender()">
         手機：發射端
     </button>
+
 </div>
+
+<!-- ============================== -->
+<!-- 手機發射端 -->
+<!-- ============================== -->
 
 <div class="panel" id="senderPanel"
      style="display:none">
@@ -102,19 +121,38 @@ video {
 
     <p id="cameraInfo">等待開啟鏡頭</p>
 
+    <hr>
+
+    <h3>麥克風控制</h3>
+
+    <p id="micInfo">等待麥克風啟動</p>
+
+    <button id="micButton"
+            onclick="toggleMicrophone()"
+            disabled>
+        麥克風尚未啟動
+    </button>
+
+    <br>
+
     <input id="remoteID"
            placeholder="輸入電腦的 Peer ID">
 
     <br>
 
     <button onclick="connectReceiver()">
-        開始傳送影像
+        開始傳送影像與聲音
     </button>
 
     <button onclick="stopCamera()">
-        停止鏡頭
+        停止鏡頭及麥克風
     </button>
+
 </div>
+
+<!-- ============================== -->
+<!-- 電腦接收端 -->
+<!-- ============================== -->
 
 <div class="panel" id="receiverPanel"
      style="display:none">
@@ -126,9 +164,24 @@ video {
 
     <p id="videoInfo">等待手機連線...</p>
 
+    <hr>
+
+    <h3>聲音控制</h3>
+
+    <p id="audioInfo">等待手機聲音...</p>
+
+    <button id="audioButton"
+            onclick="toggleRemoteAudio()"
+            disabled>
+        等待聲音連線
+    </button>
+
+    <br>
+
     <button onclick="toggleFullscreen()">
         全螢幕
     </button>
+
 </div>
 
 <script>
@@ -148,6 +201,7 @@ let role = null;
 const statusText =
     document.getElementById("status");
 
+
 // =================================
 // 螢幕持續喚醒功能
 // =================================
@@ -166,16 +220,16 @@ async function keepScreenOn() {
 
         }
 
-        // 避免重複取得喚醒鎖定
         if (wakeLock && !wakeLock.released) {
 
             return;
 
         }
 
-        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock =
+            await navigator.wakeLock.request("screen");
 
-        console.log("成功：手機螢幕持續保持亮著");
+        console.log("手機螢幕保持亮著");
 
         wakeLock.addEventListener("release", function() {
 
@@ -195,7 +249,9 @@ async function keepScreenOn() {
 
 }
 
-// 手機回到網頁時，自動重新取得喚醒鎖定
+
+// 回到網頁時重新取得喚醒鎖定
+
 document.addEventListener("visibilitychange", async function() {
 
     if (
@@ -211,6 +267,7 @@ document.addEventListener("visibilitychange", async function() {
     }
 
 });
+
 
 // =================================
 // PeerJS 狀態
@@ -241,6 +298,7 @@ peer.on("disconnected", function() {
 
 });
 
+
 // =================================
 // 手機：啟動發射端
 // =================================
@@ -268,8 +326,18 @@ async function startSender() {
         localStream =
             await navigator.mediaDevices.getUserMedia({
 
-                audio: false,
+                // 開啟手機麥克風
+                audio: {
 
+                    echoCancellation: true,
+
+                    noiseSuppression: true,
+
+                    autoGainControl: true
+
+                },
+
+                // 開啟手機後鏡頭
                 video: {
 
                     facingMode: {
@@ -293,8 +361,10 @@ async function startSender() {
 
             });
 
-        // 啟動螢幕持續喚醒
+
+        // 保持手機螢幕亮著
         await keepScreenOn();
+
 
         const video =
             document.getElementById("localVideo");
@@ -303,10 +373,12 @@ async function startSender() {
 
         await video.play();
 
-        const track =
+
+        // 顯示攝影機資訊
+        const videoTrack =
             localStream.getVideoTracks()[0];
 
-        const settings = track.getSettings();
+        const settings = videoTrack.getSettings();
 
         document.getElementById("cameraInfo").textContent =
             "實際解析度：" +
@@ -315,21 +387,119 @@ async function startSender() {
             " / FPS：" +
             (settings.frameRate || "未知");
 
+
+        // 啟動麥克風按鈕
+        const micTrack =
+            localStream.getAudioTracks()[0];
+
+        micTrack.enabled = true;
+
+        updateMicrophoneButton();
+
+
         statusText.textContent =
-            "手機鏡頭已啟動，螢幕保持喚醒";
+            "手機鏡頭及麥克風已啟動";
 
     }
 
     catch(err) {
 
         statusText.textContent =
-            "無法開啟鏡頭：" + err.message;
+            "無法啟動攝影機或麥克風：" + err.message;
 
         console.error(err);
+
+        if (localStream) {
+
+            localStream.getTracks().forEach(
+                track => track.stop()
+            );
+
+            localStream = null;
+
+        }
+
+        document.getElementById("micButton").disabled = true;
+
+        document.getElementById("micInfo").textContent =
+            "麥克風尚未啟動";
 
     }
 
 }
+
+
+// =================================
+// 手機：麥克風開啟／關閉
+// =================================
+
+function toggleMicrophone() {
+
+    if (!localStream) return;
+
+    const micTrack =
+        localStream.getAudioTracks()[0];
+
+    if (!micTrack) {
+
+        alert("找不到手機麥克風");
+
+        return;
+
+    }
+
+    // 切換麥克風狀態
+    micTrack.enabled = !micTrack.enabled;
+
+    updateMicrophoneButton();
+
+}
+
+
+function updateMicrophoneButton() {
+
+    const micTrack =
+        localStream &&
+        localStream.getAudioTracks()[0];
+
+    const button =
+        document.getElementById("micButton");
+
+    const info =
+        document.getElementById("micInfo");
+
+    if (!micTrack) {
+
+        button.disabled = true;
+
+        button.textContent = "麥克風尚未啟動";
+
+        info.textContent = "麥克風未啟動";
+
+        return;
+
+    }
+
+    button.disabled = false;
+
+    if (micTrack.enabled) {
+
+        button.textContent = "關閉麥克風";
+
+        info.textContent = "麥克風：開啟，正在傳送聲音";
+
+    }
+
+    else {
+
+        button.textContent = "開啟麥克風";
+
+        info.textContent = "麥克風：已關閉";
+
+    }
+
+}
+
 
 // =================================
 // 手機：連接電腦
@@ -351,7 +521,7 @@ function connectReceiver() {
 
     if (!localStream) {
 
-        alert("請先啟動手機鏡頭");
+        alert("請先啟動手機鏡頭及麥克風");
 
         return;
 
@@ -366,7 +536,7 @@ function connectReceiver() {
     }
 
     statusText.textContent =
-        "正在建立影像連線...";
+        "正在建立影像及聲音連線...";
 
     currentCall = peer.call(
         remoteID,
@@ -385,7 +555,7 @@ function connectReceiver() {
     currentCall.on("stream", function(stream) {
 
         statusText.textContent =
-            "影像連線成功";
+            "影像及聲音連線成功";
 
     });
 
@@ -404,6 +574,7 @@ function connectReceiver() {
     });
 
 }
+
 
 // =================================
 // 電腦：接收端
@@ -424,8 +595,9 @@ function startReceiver() {
 
 }
 
+
 // =================================
-// 接收手機影像
+// 電腦：接收手機影像及聲音
 // =================================
 
 peer.on("call", function(call) {
@@ -458,6 +630,35 @@ peer.on("call", function(call) {
 
         video.srcObject = stream;
 
+        // 預設靜音，避免瀏覽器阻擋自動播放
+        video.muted = true;
+
+        const audioTracks =
+            stream.getAudioTracks();
+
+        if (audioTracks.length > 0) {
+
+            document.getElementById("audioInfo")
+                .textContent = "已收到手機麥克風聲音";
+
+            document.getElementById("audioButton")
+                .disabled = false;
+
+            document.getElementById("audioButton")
+                .textContent = "開啟聲音";
+
+        }
+
+        else {
+
+            document.getElementById("audioInfo")
+                .textContent = "沒有收到音訊";
+
+            document.getElementById("audioButton")
+                .disabled = true;
+
+        }
+
         try {
 
             await video.play();
@@ -471,16 +672,19 @@ peer.on("call", function(call) {
         }
 
         statusText.textContent =
-            "已成功接收手機影像";
+            "已成功接收手機影像及聲音";
 
         startFPSMonitor(video);
 
     });
 
+
     call.on("close", function() {
 
         statusText.textContent =
             "手機已斷開";
+
+        resetRemoteAudio();
 
     });
 
@@ -492,6 +696,93 @@ peer.on("call", function(call) {
     });
 
 });
+
+
+// =================================
+// 電腦：聲音播放／靜音
+// =================================
+
+async function toggleRemoteAudio() {
+
+    const video =
+        document.getElementById("remoteVideo");
+
+    const button =
+        document.getElementById("audioButton");
+
+    const info =
+        document.getElementById("audioInfo");
+
+    if (!video.srcObject) return;
+
+    if (video.muted) {
+
+        // 開啟聲音
+        video.muted = false;
+
+        try {
+
+            await video.play();
+
+            button.textContent = "靜音";
+
+            info.textContent =
+                "聲音播放中";
+
+        }
+
+        catch(err) {
+
+            video.muted = true;
+
+            button.textContent = "開啟聲音";
+
+            info.textContent =
+                "瀏覽器阻擋聲音播放，請再按一次";
+
+            console.log(err);
+
+        }
+
+    }
+
+    else {
+
+        // 關閉聲音
+        video.muted = true;
+
+        button.textContent = "開啟聲音";
+
+        info.textContent =
+            "聲音已靜音";
+
+    }
+
+}
+
+
+// 重設電腦聲音狀態
+
+function resetRemoteAudio() {
+
+    const video =
+        document.getElementById("remoteVideo");
+
+    video.muted = true;
+
+    video.srcObject = null;
+
+    document.getElementById("audioButton")
+        .disabled = true;
+
+    document.getElementById("audioButton")
+        .textContent = "等待聲音連線";
+
+    document.getElementById("audioInfo")
+        .textContent = "等待手機聲音...";
+
+}
+
 
 // =================================
 // 接收端 FPS 監測
@@ -509,6 +800,7 @@ function startFPSMonitor(video) {
     }
 
     let count = 0;
+
     let lastTime = performance.now();
 
     function frame() {
@@ -531,6 +823,7 @@ function startFPSMonitor(video) {
                 " | 接收 FPS：" + fps;
 
             count = 0;
+
             lastTime = now;
 
         }
@@ -543,8 +836,9 @@ function startFPSMonitor(video) {
 
 }
 
+
 // =================================
-// 停止手機鏡頭
+// 停止手機鏡頭及麥克風
 // =================================
 
 async function stopCamera() {
@@ -592,10 +886,20 @@ async function stopCamera() {
     document.getElementById("cameraInfo")
         .textContent = "鏡頭已停止";
 
+    document.getElementById("micInfo")
+        .textContent = "麥克風已停止";
+
+    document.getElementById("micButton")
+        .disabled = true;
+
+    document.getElementById("micButton")
+        .textContent = "麥克風尚未啟動";
+
     statusText.textContent =
-        "手機鏡頭已停止";
+        "手機鏡頭及麥克風已停止";
 
 }
+
 
 // =================================
 // 全螢幕
