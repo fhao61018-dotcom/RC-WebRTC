@@ -1,0 +1,65 @@
+
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NodeMCU WebSocket Test</title>
+</head>
+<body>
+<h2>NodeMCU RX 連線測試</h2>
+
+<p id="status">尚未連線</p>
+
+<button onclick="connectWS()">連接 NodeMCU</button>
+<button onclick="sendData()">傳送測試資料</button>
+<button onclick="disconnectWS()">中斷連線</button>
+
+<script>
+let ws;
+
+function connectWS() {
+  const url = "ws://172.23.170.231:81/";
+
+  document.getElementById("status").textContent =
+    "正在連線：" + url;
+
+  ws = new WebSocket(url);
+
+  ws.onopen = function() {
+    document.getElementById("status").textContent =
+      "WebSocket 連線成功！";
+  };
+
+  ws.onmessage = function(event) {
+    document.getElementById("status").textContent =
+      "收到資料：" + event.data;
+  };
+
+  ws.onerror = function() {
+    document.getElementById("status").textContent =
+      "連線錯誤";
+  };
+
+  ws.onclose = function() {
+    document.getElementById("status").textContent =
+      "連線已關閉";
+  };
+}
+
+function sendData() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send("120,85,0");
+    document.getElementById("status").textContent =
+      "已傳送：120,85,0";
+  } else {
+    alert("尚未連線");
+  }
+}
+
+function disconnectWS() {
+  if (ws) ws.close();
+}
+</script>
+</body>
+</html>
