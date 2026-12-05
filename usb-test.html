@@ -1,0 +1,122 @@
+
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NodeMCU USB Test</title>
+<style>
+body {
+  background: #101827;
+  color: white;
+  font-family: Arial;
+  text-align: center;
+  padding: 20px;
+}
+button {
+  padding: 14px 20px;
+  margin: 8px;
+  font-size: 16px;
+}
+.value {
+  font-size: 30px;
+  margin: 15px;
+  color: #4ade80;
+}
+</style>
+</head>
+<body>
+
+<h2>NodeMCU TX USB 測試</h2>
+
+<button onclick="connectUSB()">連接 NodeMCU</button>
+<button onclick="disconnectUSB()">中斷連線</button>
+
+<div>X 軸：<span id="x" class="value">---</span></div>
+<div>Y 軸：<span id="y" class="value">---</span></div>
+
+<div id="status">尚未連線</div>
+
+<script>
+let port;
+let reader;
+let keepReading = false;
+
+async function connectUSB() {
+  try {
+    if (!("serial" in navigator)) {
+      alert("請使用支援 Web Serial API 的 Chrome");
+      return;
+    }
+
+    port = await navigator.serial.requestPort();
+
+    await port.open({ baudRate: 115200 });
+
+    keepReading = true;
+    document.getElementById("status").textContent =
+      "USB 已連線";
+
+    reader = port.readable.getReader();
+
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    while (keepReading) {
+      const { value, done } = await reader.read();
+
+      if (done) break;
+      if (!value) continue;
+
+      buffer += decoder.decode(value, { stream: true });
+
+      let lines = buffer.split(/\r?\n/);
+      buffer = lines.pop();
+
+      for (const line of lines) {
+        const parts = line.trim().split(",");
+
+        if (parts.length !== 2) continue;
+
+        const x = Number(parts[0]);
+        const y = Number(parts[1]);
+
+        if (!Number.isFinite(x) ||
+            !Number.isFinite(y)) continue;
+
+        document.getElementById("x").textContent = x;
+        document.getElementById("y").textContent = y;
+      }
+    }
+
+  } catch (err) {
+    document.getElementById("status").textContent =
+      "錯誤：" + err.message;
+  }
+}
+
+async function disconnectUSB() {
+  keepReading = false;
+
+  if (reader) {
+    try {
+      await reader.cancel();
+    } catch (e) {}
+    reader.releaseLock();
+    reader = null;
+  }
+
+  if (port) {
+    try {
+      await port.close();
+    } catch (e) {}
+    port = null;
+  }
+
+  document.getElementById("status").textContent =
+    "USB 已中斷";
+}
+</script>
+
+</body>
+</html>
