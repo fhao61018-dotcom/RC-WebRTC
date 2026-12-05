@@ -3,118 +3,220 @@
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NodeMCU USB Test</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NodeMCU USB Serial Test</title>
+
 <style>
 body {
-  background: #101827;
-  color: white;
-  font-family: Arial;
-  text-align: center;
-  padding: 20px;
+    font-family: Arial, sans-serif;
+    background: #f2f2f2;
+    padding: 20px;
+}
+.container {
+    max-width: 600px;
+    margin: auto;
+    background: white;
+    padding: 20px;
+    border-radius: 12px;
 }
 button {
-  padding: 14px 20px;
-  margin: 8px;
-  font-size: 16px;
+    padding: 12px 20px;
+    margin: 5px 0;
+    font-size: 16px;
+    cursor: pointer;
 }
 .value {
-  font-size: 30px;
-  margin: 15px;
-  color: #4ade80;
+    font-size: 32px;
+    font-weight: bold;
+    margin: 12px 0;
+}
+#status {
+    color: #0066cc;
+    font-weight: bold;
+}
+#raw {
+    background: #222;
+    color: #00ff66;
+    padding: 12px;
+    min-height: 100px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+#error {
+    color: red;
+    white-space: pre-wrap;
 }
 </style>
 </head>
+
 <body>
 
-<h2>NodeMCU TX USB 測試</h2>
+<div class="container">
+    <h2>NodeMCU USB Serial 測試</h2>
 
-<button onclick="connectUSB()">連接 NodeMCU</button>
-<button onclick="disconnectUSB()">中斷連線</button>
+    <button id="connectBtn">連接 NodeMCU</button>
+    <button id="disconnectBtn">中斷連線</button>
 
-<div>X 軸：<span id="x" class="value">---</span></div>
-<div>Y 軸：<span id="y" class="value">---</span></div>
+    <p>連線狀態：<span id="status">尚未連線</span></p>
 
-<div id="status">尚未連線</div>
+    <hr>
+
+    <p>X 軸數值</p>
+    <div class="value" id="x">---</div>
+
+    <p>Y 軸數值</p>
+    <div class="value" id="y">---</div>
+
+    <hr>
+
+    <h3>原始序列資料</h3>
+    <div id="raw"></div>
+
+    <h3>錯誤訊息</h3>
+    <div id="error"></div>
+</div>
 
 <script>
-let port;
-let reader;
+let port = null;
+let reader = null;
 let keepReading = false;
+let readTask = null;
+let buffer = "";
 
-async function connectUSB() {
-  try {
-    if (!("serial" in navigator)) {
-      alert("請使用支援 Web Serial API 的 Chrome");
-      return;
+const statusText = document.getElementById("status");
+const rawText = document.getElementById("raw");
+const errorText = document.getElementById("error");
+
+document.getElementById("connectBtn").addEventListener("click", connectSerial);
+document.getElementById("disconnectBtn").addEventListener("click", disconnectSerial);
+
+async function connectSerial() {
+    try {
+        errorText.textContent = "";
+        rawText.textContent = "";
+        buffer = "";
+
+        if (!("serial" in navigator)) {
+            throw new Error("目前瀏覽器不支援 Web Serial API，請使用 Windows Chrome。");
+        }
+
+        statusText.textContent = "等待選取裝置...";
+
+        port = await navigator.serial.requestPort();
+
+        statusText.textContent = "正在開啟序列埠...";
+
+        await port.open({
+            baudRate: 115200,
+            dataBits: 8,
+            stopBits: 1,
+            parity: "none",
+            flowControl: "none"
+        });
+
+        statusText.textContent = "已連線，正在讀取資料";
+
+        keepReading = true;
+        readTask = readSerial();
+
+    } catch (error) {
+        statusText.textContent = "連線失敗";
+        errorText.textContent = error.name + ": " + error.message;
+        console.error(error);
     }
-
-    port = await navigator.serial.requestPort();
-
-    await port.open({ baudRate: 115200 });
-
-    keepReading = true;
-    document.getElementById("status").textContent =
-      "USB 已連線";
-
-    reader = port.readable.getReader();
-
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (keepReading) {
-      const { value, done } = await reader.read();
-
-      if (done) break;
-      if (!value) continue;
-
-      buffer += decoder.decode(value, { stream: true });
-
-      let lines = buffer.split(/\r?\n/);
-      buffer = lines.pop();
-
-      for (const line of lines) {
-        const parts = line.trim().split(",");
-
-        if (parts.length !== 2) continue;
-
-        const x = Number(parts[0]);
-        const y = Number(parts[1]);
-
-        if (!Number.isFinite(x) ||
-            !Number.isFinite(y)) continue;
-
-        document.getElementById("x").textContent = x;
-        document.getElementById("y").textContent = y;
-      }
-    }
-
-  } catch (err) {
-    document.getElementById("status").textContent =
-      "錯誤：" + err.message;
-  }
 }
 
-async function disconnectUSB() {
-  keepReading = false;
+async function readSerial() {
+    const decoder = new TextDecoder();
 
-  if (reader) {
     try {
-      await reader.cancel();
-    } catch (e) {}
-    reader.releaseLock();
-    reader = null;
-  }
+        while (port && port.readable && keepReading) {
+            reader = port.readable.getReader();
 
-  if (port) {
+            try {
+                while (keepReading) {
+                    const { value, done } = await reader.read();
+
+                    if (done) {
+                        break;
+                    }
+
+                    if (value) {
+                        const text = decoder.decode(value, { stream: true });
+                        processSerialData(text);
+                    }
+                }
+            } finally {
+                reader.releaseLock();
+                reader = null;
+            }
+        }
+    } catch (error) {
+        if (keepReading) {
+            statusText.textContent = "讀取發生錯誤";
+            errorText.textContent = error.name + ": " + error.message;
+            console.error(error);
+        }
+    }
+}
+
+function processSerialData(text) {
+    buffer += text;
+
+    let lines = buffer.split(/\r?\n/);
+    buffer = lines.pop();
+
+    for (let line of lines) {
+        line = line.trim();
+
+        if (line.length === 0) continue;
+
+        rawText.textContent += line + "\n";
+
+        if (rawText.textContent.length > 3000) {
+            rawText.textContent = rawText.textContent.slice(-2000);
+        }
+
+        const parts = line.split(",");
+
+        if (parts.length === 2) {
+            const xValue = Number(parts[0].trim());
+            const yValue = Number(parts[1].trim());
+
+            if (Number.isFinite(xValue) && Number.isFinite(yValue)) {
+                document.getElementById("x").textContent = xValue;
+                document.getElementById("y").textContent = yValue;
+            }
+        }
+    }
+}
+
+async function disconnectSerial() {
+    keepReading = false;
+
     try {
-      await port.close();
-    } catch (e) {}
-    port = null;
-  }
+        if (reader) {
+            await reader.cancel();
+        }
 
-  document.getElementById("status").textContent =
-    "USB 已中斷";
+        if (readTask) {
+            await readTask;
+        }
+
+        if (port) {
+            await port.close();
+        }
+
+        port = null;
+        reader = null;
+        readTask = null;
+
+        statusText.textContent = "已中斷連線";
+
+    } catch (error) {
+        errorText.textContent = error.name + ": " + error.message;
+        console.error(error);
+    }
 }
 </script>
 
