@@ -1,65 +1,558 @@
 
 <!DOCTYPE html>
 <html lang="zh-TW">
+
 <head>
+
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NodeMCU WebSocket Test</title>
+
+<title>RC WebRTC Receiver</title>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+<style>
+
+body {
+    font-family: Arial, sans-serif;
+    background: #f2f2f2;
+    padding: 15px;
+}
+
+.container {
+    max-width: 600px;
+    margin: auto;
+    background: white;
+    padding: 20px;
+    border-radius: 12px;
+}
+
+button {
+    padding: 12px 18px;
+    margin: 5px 0;
+    font-size: 16px;
+    cursor: pointer;
+}
+
+input {
+    padding: 12px;
+    width: 90%;
+    font-size: 16px;
+}
+
+.value {
+    font-size: 32px;
+    font-weight: bold;
+    margin: 12px 0;
+}
+
+.status {
+    font-weight: bold;
+    color: #0066cc;
+}
+
+.raw {
+    background: #222;
+    color: #00ff66;
+    padding: 12px;
+    min-height: 80px;
+    overflow-wrap: anywhere;
+}
+
+.error {
+    color: red;
+    white-space: pre-wrap;
+}
+
+.peerid {
+    background: #eee;
+    padding: 10px;
+    overflow-wrap: anywhere;
+}
+
+</style>
+
 </head>
+
 <body>
-<h2>NodeMCU RX 連線測試</h2>
 
-<p id="status">尚未連線</p>
+<div class="container">
 
-<button onclick="connectWS()">連接 NodeMCU</button>
-<button onclick="sendData()">傳送測試資料</button>
-<button onclick="disconnectWS()">中斷連線</button>
+<h2>RC WebRTC 接收端</h2>
+
+<hr>
+
+<h3>一、手機 WebRTC</h3>
+
+<p>手機 Peer ID：</p>
+
+<div id="myPeerID" class="peerid">
+正在建立...
+</div>
+
+<p>WebRTC 狀態：</p>
+
+<p id="rtcStatus" class="status">
+尚未連線
+</p>
+
+<p>輸入電腦端 Peer ID：</p>
+
+<input
+    type="text"
+    id="remotePeerID"
+    placeholder="輸入電腦端 Peer ID"
+>
+
+<br><br>
+
+<button id="connectRTCBtn">
+連接電腦
+</button>
+
+<button id="disconnectRTCBtn">
+中斷 WebRTC
+</button>
+
+<hr>
+
+<h3>二、接收 A0、A1</h3>
+
+<p>A0 / X 軸</p>
+
+<div class="value" id="rxA0">---</div>
+
+<p>A1 / Y 軸</p>
+
+<div class="value" id="rxA1">---</div>
+
+<p>接收次數：</p>
+
+<div id="receiveCount">0</div>
+
+<p>原始資料：</p>
+
+<div id="rtcRaw" class="raw"></div>
+
+<hr>
+
+<h3>三、NodeMCU WebSocket</h3>
+
+<p>WebSocket 狀態：</p>
+
+<p id="wsStatus" class="status">
+尚未連線
+</p>
+
+<button id="connectWSBtn">
+連接 NodeMCU
+</button>
+
+<button id="sendTestBtn">
+傳送測試資料 120,85,0
+</button>
+
+<button id="disconnectWSBtn">
+中斷 WebSocket
+</button>
+
+<p id="wsRaw" class="raw"></p>
+
+<hr>
+
+<h3>四、錯誤訊息</h3>
+
+<div id="error" class="error"></div>
+
+</div>
+
 
 <script>
-let ws;
+
+// =====================================
+// WebRTC 接收端
+// =====================================
+
+let peer = null;
+let conn = null;
+
+let receiveCount = 0;
+
+let ws = null;
+
+// 保留原本 NodeMCU WebSocket 位址
+const WS_URL = "ws://172.23.170.231:81/";
+
+
+// =====================================
+// 建立手機 Peer
+// =====================================
+
+function createMobilePeer() {
+
+    peer = new Peer();
+
+    peer.on("open", function(id) {
+
+        document.getElementById("myPeerID").textContent = id;
+
+        document.getElementById("rtcStatus").textContent =
+            "手機 Peer 建立成功，等待連線";
+
+        console.log("手機 Peer ID：", id);
+
+    });
+
+
+    peer.on("connection", function(connection) {
+
+        if (conn && conn.open) {
+            connection.close();
+            return;
+        }
+
+        conn = connection;
+
+        setupConnection(conn);
+
+    });
+
+
+    peer.on("disconnected", function() {
+
+        document.getElementById("rtcStatus").textContent =
+            "PeerJS 訊號伺服器已中斷";
+
+    });
+
+
+    peer.on("error", function(error) {
+
+        document.getElementById("rtcStatus").textContent =
+            "Peer 錯誤：" + error.type;
+
+        console.error(error);
+
+    });
+
+}
+
+
+// =====================================
+// DataChannel 連線處理
+// =====================================
+
+function setupConnection(connection) {
+
+    conn = connection;
+
+    conn.on("open", function() {
+
+        document.getElementById("rtcStatus").textContent =
+            "WebRTC DataChannel 已連線";
+
+        console.log("DataChannel 已開啟");
+
+    });
+
+
+    conn.on("data", function(data) {
+
+        receiveControlData(data);
+
+    });
+
+
+    conn.on("close", function() {
+
+        document.getElementById("rtcStatus").textContent =
+            "電腦已中斷連線";
+
+        conn = null;
+
+    });
+
+
+    conn.on("error", function(error) {
+
+        document.getElementById("rtcStatus").textContent =
+            "DataChannel 錯誤：" + error.message;
+
+        console.error(error);
+
+    });
+
+}
+
+
+// =====================================
+// 接收 A0、A1
+// =====================================
+
+function receiveControlData(data) {
+
+    console.log("收到 WebRTC 資料：", data);
+
+    if (typeof data === "string") {
+
+        try {
+            data = JSON.parse(data);
+        } catch (error) {
+            console.error("資料格式錯誤", data);
+            return;
+        }
+
+    }
+
+    if (
+        !data ||
+        !Number.isFinite(Number(data.a0)) ||
+        !Number.isFinite(Number(data.a1))
+    ) {
+        return;
+    }
+
+    const a0 = Number(data.a0);
+    const a1 = Number(data.a1);
+
+    document.getElementById("rxA0").textContent = a0;
+
+    document.getElementById("rxA1").textContent = a1;
+
+    document.getElementById("rtcRaw").textContent =
+        JSON.stringify(data);
+
+    receiveCount++;
+
+    document.getElementById("receiveCount").textContent =
+        receiveCount;
+
+
+    // 如果 WebSocket 已連線，就轉送給 NodeMCU
+    forwardToNodeMCU(a0, a1);
+
+}
+
+
+// =====================================
+// 手機主動連接電腦
+// =====================================
+
+function connectRTC() {
+
+    if (!peer || !peer.id) {
+
+        alert("手機 Peer 尚未建立，請稍候");
+
+        return;
+
+    }
+
+    if (conn && conn.open) {
+
+        alert("WebRTC 已經連線");
+
+        return;
+
+    }
+
+    const remoteID =
+        document.getElementById("remotePeerID").value.trim();
+
+    if (!remoteID) {
+
+        alert("請輸入電腦端 Peer ID");
+
+        return;
+
+    }
+
+    document.getElementById("rtcStatus").textContent =
+        "正在連接電腦...";
+
+    const connection = peer.connect(remoteID, {
+        reliable: true
+    });
+
+    setupConnection(connection);
+
+}
+
+
+// =====================================
+// 中斷 WebRTC
+// =====================================
+
+function disconnectRTC() {
+
+    if (conn) {
+
+        conn.close();
+
+        conn = null;
+
+    }
+
+    document.getElementById("rtcStatus").textContent =
+        "WebRTC 已中斷";
+
+}
+
+
+// =====================================
+// WebSocket 連接 NodeMCU
+// =====================================
 
 function connectWS() {
-  const url = "ws://172.23.170.231:81/";
 
-  document.getElementById("status").textContent =
-    "正在連線：" + url;
+    if (ws && (
+        ws.readyState === WebSocket.OPEN ||
+        ws.readyState === WebSocket.CONNECTING
+    )) {
+        return;
+    }
 
-  ws = new WebSocket(url);
+    document.getElementById("wsStatus").textContent =
+        "正在連線：" + WS_URL;
 
-  ws.onopen = function() {
-    document.getElementById("status").textContent =
-      "WebSocket 連線成功！";
-  };
+    try {
 
-  ws.onmessage = function(event) {
-    document.getElementById("status").textContent =
-      "收到資料：" + event.data;
-  };
+        ws = new WebSocket(WS_URL);
 
-  ws.onerror = function() {
-    document.getElementById("status").textContent =
-      "連線錯誤";
-  };
+        ws.onopen = function() {
 
-  ws.onclose = function() {
-    document.getElementById("status").textContent =
-      "連線已關閉";
-  };
+            document.getElementById("wsStatus").textContent =
+                "WebSocket 連線成功！";
+
+        };
+
+
+        ws.onmessage = function(event) {
+
+            document.getElementById("wsRaw").textContent =
+                "收到資料：" + event.data;
+
+        };
+
+
+        ws.onerror = function(error) {
+
+            document.getElementById("wsStatus").textContent =
+                "WebSocket 連線錯誤";
+
+            console.error(error);
+
+        };
+
+
+        ws.onclose = function() {
+
+            document.getElementById("wsStatus").textContent =
+                "WebSocket 已關閉";
+
+        };
+
+    } catch (error) {
+
+        document.getElementById("wsStatus").textContent =
+            "連線失敗";
+
+        document.getElementById("error").textContent =
+            error.message;
+
+    }
+
 }
+
+
+// =====================================
+// WebRTC 數據轉送 NodeMCU
+// =====================================
+
+function forwardToNodeMCU(a0, a1) {
+
+    if (ws && ws.readyState === WebSocket.OPEN) {
+
+        // 維持原本三欄位測試格式
+        const message = `${a0},${a1},0`;
+
+        ws.send(message);
+
+        document.getElementById("wsRaw").textContent =
+            "已轉送：" + message;
+
+    }
+
+}
+
+
+// =====================================
+// 原本測試傳送功能
+// =====================================
 
 function sendData() {
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send("120,85,0");
-    document.getElementById("status").textContent =
-      "已傳送：120,85,0";
-  } else {
-    alert("尚未連線");
-  }
+
+    if (ws && ws.readyState === WebSocket.OPEN) {
+
+        ws.send("120,85,0");
+
+        document.getElementById("wsRaw").textContent =
+            "已傳送：120,85,0";
+
+    } else {
+
+        alert("尚未連接 NodeMCU");
+
+    }
+
 }
 
+
+// =====================================
+// 中斷 WebSocket
+// =====================================
+
 function disconnectWS() {
-  if (ws) ws.close();
+
+    if (ws) {
+
+        ws.close();
+
+        ws = null;
+
+    }
+
+    document.getElementById("wsStatus").textContent =
+        "WebSocket 已中斷";
+
 }
+
+
+// =====================================
+// 按鈕事件
+// =====================================
+
+document.getElementById("connectRTCBtn")
+.addEventListener("click", connectRTC);
+
+document.getElementById("disconnectRTCBtn")
+.addEventListener("click", disconnectRTC);
+
+document.getElementById("connectWSBtn")
+.addEventListener("click", connectWS);
+
+document.getElementById("sendTestBtn")
+.addEventListener("click", sendData);
+
+document.getElementById("disconnectWSBtn")
+.addEventListener("click", disconnectWS);
+
+
+// 啟動手機 Peer
+createMobilePeer();
+
 </script>
+
 </body>
 </html>
+
