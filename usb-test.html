@@ -4,7 +4,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NodeMCU USB Serial Test</title>
+<title>RC WebRTC USB Transmitter</title>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 
 <style>
 body {
@@ -13,7 +15,7 @@ body {
     padding: 20px;
 }
 .container {
-    max-width: 600px;
+    max-width: 650px;
     margin: auto;
     background: white;
     padding: 20px;
@@ -30,21 +32,27 @@ button {
     font-weight: bold;
     margin: 12px 0;
 }
-#status {
-    color: #0066cc;
+.status {
     font-weight: bold;
+    color: #0066cc;
 }
-#raw {
+.raw {
     background: #222;
     color: #00ff66;
     padding: 12px;
-    min-height: 100px;
+    min-height: 80px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
-#error {
+.error {
     color: red;
     white-space: pre-wrap;
+}
+.peerid {
+    background: #eee;
+    padding: 12px;
+    overflow-wrap: anywhere;
+    font-weight: bold;
 }
 </style>
 </head>
@@ -52,31 +60,57 @@ button {
 <body>
 
 <div class="container">
-    <h2>NodeMCU USB Serial 測試</h2>
 
-    <button id="connectBtn">連接 NodeMCU</button>
-    <button id="disconnectBtn">中斷連線</button>
+<h2>RC WebRTC 發射端</h2>
 
-    <p>連線狀態：<span id="status">尚未連線</span></p>
+<hr>
 
-    <hr>
+<h3>一、NodeMCU USB Serial</h3>
 
-    <p>X 軸數值</p>
-    <div class="value" id="x">---</div>
+<button id="connectBtn">連接 NodeMCU</button>
+<button id="disconnectBtn">中斷 USB</button>
 
-    <p>Y 軸數值</p>
-    <div class="value" id="y">---</div>
+<p>USB 狀態：
+<span id="status" class="status">尚未連線</span>
+</p>
 
-    <hr>
+<p>X 軸 / A0</p>
+<div class="value" id="x">---</div>
 
-    <h3>原始序列資料</h3>
-    <div id="raw"></div>
+<p>Y 軸 / A1</p>
+<div class="value" id="y">---</div>
 
-    <h3>錯誤訊息</h3>
-    <div id="error"></div>
+<hr>
+
+<h3>二、WebRTC 發射端</h3>
+
+<button id="createPeerBtn">建立 WebRTC</button>
+
+<p>我的 Peer ID：</p>
+<div id="myPeerID" class="peerid">尚未建立</div>
+
+<p>WebRTC 狀態：</p>
+<p id="rtcStatus" class="status">尚未建立</p>
+
+<p>傳送次數：</p>
+<div id="sendCount">0</div>
+
+<hr>
+
+<h3>三、原始序列資料</h3>
+<div id="raw" class="raw"></div>
+
+<h3>四、錯誤訊息</h3>
+<div id="error" class="error"></div>
+
 </div>
 
 <script>
+
+// =====================================
+// USB Serial
+// =====================================
+
 let port = null;
 let reader = null;
 let keepReading = false;
@@ -87,24 +121,47 @@ const statusText = document.getElementById("status");
 const rawText = document.getElementById("raw");
 const errorText = document.getElementById("error");
 
-document.getElementById("connectBtn").addEventListener("click", connectSerial);
-document.getElementById("disconnectBtn").addEventListener("click", disconnectSerial);
+let xValue = 0;
+let yValue = 0;
+
+let sendCount = 0;
+
+// =====================================
+// WebRTC
+// =====================================
+
+let peer = null;
+let conn = null;
+
+document.getElementById("connectBtn")
+.addEventListener("click", connectSerial);
+
+document.getElementById("disconnectBtn")
+.addEventListener("click", disconnectSerial);
+
+document.getElementById("createPeerBtn")
+.addEventListener("click", createPeer);
+
+
+// =====================================
+// USB 連線
+// =====================================
 
 async function connectSerial() {
+
     try {
+
         errorText.textContent = "";
         rawText.textContent = "";
         buffer = "";
 
         if (!("serial" in navigator)) {
-            throw new Error("目前瀏覽器不支援 Web Serial API，請使用 Windows Chrome。");
+            throw new Error("瀏覽器不支援 Web Serial API，請使用 Windows Chrome。");
         }
 
         statusText.textContent = "等待選取裝置...";
 
         port = await navigator.serial.requestPort();
-
-        statusText.textContent = "正在開啟序列埠...";
 
         await port.open({
             baudRate: 9600,
@@ -117,84 +174,261 @@ async function connectSerial() {
         statusText.textContent = "已連線，正在讀取資料";
 
         keepReading = true;
+
         readTask = readSerial();
 
     } catch (error) {
+
         statusText.textContent = "連線失敗";
         errorText.textContent = error.name + ": " + error.message;
+
         console.error(error);
+
     }
+
 }
 
+
+// =====================================
+// USB 讀取
+// =====================================
+
 async function readSerial() {
+
     const decoder = new TextDecoder();
 
     try {
+
         while (port && port.readable && keepReading) {
+
             reader = port.readable.getReader();
 
             try {
+
                 while (keepReading) {
+
                     const { value, done } = await reader.read();
 
-                    if (done) {
-                        break;
-                    }
+                    if (done) break;
 
                     if (value) {
-                        const text = decoder.decode(value, { stream: true });
+
+                        const text = decoder.decode(value, {
+                            stream: true
+                        });
+
                         processSerialData(text);
+
                     }
+
                 }
+
             } finally {
+
                 reader.releaseLock();
                 reader = null;
+
             }
+
         }
+
     } catch (error) {
+
         if (keepReading) {
+
             statusText.textContent = "讀取發生錯誤";
-            errorText.textContent = error.name + ": " + error.message;
+
+            errorText.textContent =
+                error.name + ": " + error.message;
+
             console.error(error);
+
         }
+
     }
+
 }
 
+
+// =====================================
+// 處理 A0、A1
+// =====================================
+
 function processSerialData(text) {
+
     buffer += text;
 
     let lines = buffer.split(/\r?\n/);
+
     buffer = lines.pop();
 
     for (let line of lines) {
+
         line = line.trim();
 
-        if (line.length === 0) continue;
+        if (!line) continue;
 
         rawText.textContent += line + "\n";
 
         if (rawText.textContent.length > 3000) {
-            rawText.textContent = rawText.textContent.slice(-2000);
+            rawText.textContent =
+                rawText.textContent.slice(-2000);
         }
 
         const parts = line.split(",");
 
         if (parts.length === 2) {
-            const xValue = Number(parts[0].trim());
-            const yValue = Number(parts[1].trim());
 
-            if (Number.isFinite(xValue) && Number.isFinite(yValue)) {
+            const newX = Number(parts[0].trim());
+            const newY = Number(parts[1].trim());
+
+            if (
+                Number.isFinite(newX) &&
+                Number.isFinite(newY)
+            ) {
+
+                xValue = newX;
+                yValue = newY;
+
                 document.getElementById("x").textContent = xValue;
                 document.getElementById("y").textContent = yValue;
+
+                // 自動透過 WebRTC 傳送
+                sendControlData();
+
             }
+
         }
+
     }
+
 }
 
+
+// =====================================
+// 建立 PeerJS
+// =====================================
+
+function createPeer() {
+
+    if (peer) {
+        document.getElementById("rtcStatus").textContent =
+            "Peer 已經建立，請勿重複建立";
+        return;
+    }
+
+    document.getElementById("rtcStatus").textContent =
+        "正在建立 Peer...";
+
+    peer = new Peer();
+
+    peer.on("open", function(id) {
+
+        document.getElementById("myPeerID").textContent = id;
+
+        document.getElementById("rtcStatus").textContent =
+            "Peer 建立成功，等待手機連線";
+
+        console.log("我的 Peer ID：", id);
+
+    });
+
+
+    // 手機主動連接時觸發
+    peer.on("connection", function(connection) {
+
+        if (conn && conn.open) {
+            connection.close();
+            return;
+        }
+
+        conn = connection;
+
+        conn.on("open", function() {
+
+            document.getElementById("rtcStatus").textContent =
+                "WebRTC DataChannel 已連線";
+
+            console.log("手機已連線");
+
+        });
+
+        conn.on("close", function() {
+
+            document.getElementById("rtcStatus").textContent =
+                "手機已中斷連線";
+
+            conn = null;
+
+        });
+
+        conn.on("error", function(error) {
+
+            document.getElementById("rtcStatus").textContent =
+                "DataChannel 錯誤：" + error.message;
+
+            console.error(error);
+
+        });
+
+    });
+
+
+    peer.on("disconnected", function() {
+
+        document.getElementById("rtcStatus").textContent =
+            "PeerJS 訊號伺服器已中斷";
+
+    });
+
+    peer.on("error", function(error) {
+
+        document.getElementById("rtcStatus").textContent =
+            "Peer 錯誤：" + error.type;
+
+        console.error(error);
+
+    });
+
+}
+
+
+// =====================================
+// 傳送 A0、A1
+// =====================================
+
+function sendControlData() {
+
+    if (conn && conn.open) {
+
+        const data = {
+            a0: xValue,
+            a1: yValue,
+            time: Date.now()
+        };
+
+        conn.send(data);
+
+        sendCount++;
+
+        document.getElementById("sendCount").textContent =
+            sendCount;
+
+    }
+
+}
+
+
+// =====================================
+// USB 中斷
+// =====================================
+
 async function disconnectSerial() {
+
     keepReading = false;
 
     try {
+
         if (reader) {
             await reader.cancel();
         }
@@ -214,10 +448,16 @@ async function disconnectSerial() {
         statusText.textContent = "已中斷連線";
 
     } catch (error) {
-        errorText.textContent = error.name + ": " + error.message;
+
+        errorText.textContent =
+            error.name + ": " + error.message;
+
         console.error(error);
+
     }
+
 }
+
 </script>
 
 </body>
