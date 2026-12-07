@@ -1,1182 +1,430 @@
+
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport"
-      content="width=device-width, initial-scale=1">
-
-<title>RC Car - Low Latency FPV</title>
-
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RC Car - Integrated FPV & Control</title>
 <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
-
 <style>
-
-body {
-    background: #101820;
-    color: white;
-    font-family: Arial, sans-serif;
-    text-align: center;
-    margin: 0;
-    padding: 16px;
-}
-
-h2 { color: #00d5a0; }
-
-button, input {
-    padding: 12px;
-    margin: 6px;
-    font-size: 16px;
-    border-radius: 6px;
-    border: none;
-}
-
-button {
-    background: #00a987;
-    color: white;
-    cursor: pointer;
-}
-
-button:disabled {
-    background: #53616b;
-    cursor: not-allowed;
-}
-
-input {
-    width: 85%;
-    max-width: 350px;
-}
-
-video {
-    width: 100%;
-    max-width: 900px;
-    background: black;
-    border-radius: 8px;
-    margin-top: 12px;
-}
-
-.panel {
-    background: #202d38;
-    padding: 15px;
-    margin: 12px auto;
-    max-width: 850px;
-    border-radius: 10px;
-}
-
-#status {
-    color: #00e5a0;
-    font-weight: bold;
-    word-break: break-word;
-}
-
-.small {
-    color: #b8c5ce;
-    font-size: 13px;
-}
-
-.value {
-    font-size: 32px;
-    font-weight: bold;
-    margin: 12px 0;
-}
-
-.raw {
-    background: #111;
-    color: #00ff66;
-    padding: 12px;
-    min-height: 42px;
-    overflow-wrap: anywhere;
-    text-align: left;
-}
-
-#wsStatus, #dataStatus {
-    color: #00e5a0;
-    font-weight: bold;
-    overflow-wrap: anywhere;
-}
-
+:root{color-scheme:dark}*{box-sizing:border-box}body{background:#101820;color:#fff;font-family:Arial,sans-serif;text-align:center;margin:0;padding:14px}h2{color:#00d5a0}h3{margin:8px 0 14px}.panel{background:#202d38;padding:15px;margin:12px auto;max-width:900px;border-radius:10px}button,input{padding:12px;margin:6px;font-size:16px;border:0;border-radius:6px}button{background:#00a987;color:white;cursor:pointer}button:disabled{background:#53616b;cursor:not-allowed}input{width:90%;max-width:430px;background:#fff;color:#111}video{width:100%;max-width:900px;background:#000;border-radius:8px;margin-top:10px}.status{color:#00e5a0;font-weight:bold;overflow-wrap:anywhere}.small{color:#b8c5ce;font-size:13px}.value{font-size:30px;font-weight:bold;margin:8px}.raw{background:#111;color:#00ff66;padding:10px;min-height:38px;overflow-wrap:anywhere;text-align:left;border-radius:5px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}.metric{background:#15212a;padding:10px;border-radius:8px}hr{border:0;border-top:1px solid #52616b;margin:18px 0}.danger{background:#a83232}.muted{color:#b8c5ce}
 </style>
 </head>
-
 <body>
-
-<h2>RC CAR - WEBRTC FPV</h2>
-
+<h2>RC CAR - INTEGRATED FPV & CONTROL</h2>
 <div class="panel">
-
-    <h3>連線狀態</h3>
-
-    <p id="status">正在連接雲端服務...</p>
-
-    <p class="small">本機 Peer ID：</p>
-
-    <h3 id="myID">等待產生...</h3>
-
+  <h3>PeerJS 連線狀態</h3>
+  <p id="status" class="status">正在連接 PeerJS 雲端服務...</p>
+  <p class="small">本機 Peer ID（電腦端請提供給手機）</p>
+  <h3 id="myID">等待產生...</h3>
 </div>
-
 <div class="panel">
-
-    <h3>選擇操作模式</h3>
-
-    <button onclick="startReceiver()">
-        電腦：接收端
-    </button>
-
-    <button onclick="startSender()">
-        手機：發射端
-    </button>
-
+  <h3>選擇裝置角色</h3>
+  <button onclick="startReceiver()">電腦：接收影像／發送控制</button>
+  <button onclick="startSender()">手機：發射影像／接收控制</button>
 </div>
 
-<!-- ============================== -->
-<!-- 手機發射端 -->
-<!-- ============================== -->
-
-<div class="panel" id="senderPanel"
-     style="display:none">
-
-    <h3>手機影像發射端</h3>
-
-    <video id="localVideo"
-           autoplay muted playsinline></video>
-
-    <p id="cameraInfo">等待開啟鏡頭</p>
-
-    <hr>
-
-    <h3>麥克風控制</h3>
-
-    <p id="micInfo">等待麥克風啟動</p>
-
-    <button id="micButton"
-            onclick="toggleMicrophone()"
-            disabled>
-        麥克風尚未啟動
-    </button>
-
-    <br>
-
-    <input id="remoteID"
-           placeholder="輸入電腦的 Peer ID">
-
-    <br>
-
-    <button onclick="connectReceiver()">
-        開始傳送影像與聲音
-    </button>
-
-    <button onclick="stopCamera()">
-        停止鏡頭及麥克風
-    </button>
-
-    <hr>
-
-    <h3>控制資料接收（PeerJS DataChannel）</h3>
-
-    <p id="dataStatus">等待電腦端控制資料連線...</p>
-
-    <p>A0 / X 軸</p>
-    <div class="value" id="rxA0">---</div>
-
-    <p>A1 / Y 軸</p>
-    <div class="value" id="rxA1">---</div>
-
-    <p>接收次數：<span id="receiveCount">0</span></p>
-
-    <p>原始控制資料：</p>
-    <div id="rtcRaw" class="raw">尚未收到資料</div>
-
-    <hr>
-
-    <h3>NodeMCU WebSocket</h3>
-
-    <p>WebSocket 狀態：</p>
-    <p id="wsStatus">尚未連線</p>
-
-    <button onclick="connectWS()">連接 NodeMCU</button>
-    <button onclick="sendData()">傳送測試資料 120,85,0</button>
-    <button onclick="disconnectWS()">中斷 WebSocket</button>
-
-    <p>WebSocket 資料紀錄：</p>
-    <div id="wsRaw" class="raw">尚未連線</div>
-
+<!-- PHONE -->
+<div class="panel" id="senderPanel" style="display:none">
+  <h3>手機端：影像、聲音與控制資料</h3>
+  <video id="localVideo" autoplay muted playsinline></video>
+  <p id="cameraInfo" class="small">等待開啟鏡頭</p>
+  <p id="micInfo">麥克風尚未啟動</p>
+  <button id="micButton" onclick="toggleMicrophone()" disabled>麥克風尚未啟動</button>
+  <hr>
+  <h3>電腦 Peer ID（只需輸入一次）</h3>
+  <input id="computerPeerID" placeholder="輸入電腦端顯示的 Peer ID" autocomplete="off">
+  <br>
+  <button onclick="connectComputer()">連接電腦（影像＋控制）</button>
+  <button class="danger" onclick="disconnectComputer()">中斷電腦連線</button>
+  <p id="mediaStatus" class="status">影像連線尚未建立</p>
+  <p id="dataStatus" class="status">控制資料連線尚未建立</p>
+  <hr>
+  <h3>控制資料接收</h3>
+  <div class="grid">
+    <div class="metric"><div class="small">A0／轉向</div><div class="value" id="rxA0">---</div></div>
+    <div class="metric"><div class="small">A1／油門</div><div class="value" id="rxA1">---</div></div>
+    <div class="metric"><div class="small">接收次數</div><div class="value" id="receiveCount">0</div></div>
+  </div>
+  <p class="small">收到的原始資料</p>
+  <div class="raw" id="rtcRaw">尚未收到資料</div>
+  <hr>
+  <h3>RX NodeMCU WebSocket</h3>
+  <p id="wsStatus" class="status">尚未連線</p>
+  <button onclick="connectWS()">連接 NodeMCU</button>
+  <button onclick="sendTestData()">傳送測試資料 120,85,0</button>
+  <button class="danger" onclick="disconnectWS()">中斷 WebSocket</button>
+  <p class="small">WebSocket 傳送紀錄</p>
+  <div class="raw" id="wsRaw">尚未連線</div>
+  <hr>
+  <button onclick="stopCamera()" class="danger">停止手機鏡頭及麥克風</button>
 </div>
 
-<!-- ============================== -->
-<!-- 電腦接收端 -->
-<!-- ============================== -->
-
-<div class="panel" id="receiverPanel"
-     style="display:none">
-
-    <h3>電腦影像接收端</h3>
-
-    <video id="remoteVideo"
-           autoplay playsinline controls></video>
-
-    <p id="videoInfo">等待手機連線...</p>
-
-    <hr>
-
-    <h3>聲音控制</h3>
-
-    <p id="audioInfo">等待手機聲音...</p>
-
-    <button id="audioButton"
-            onclick="toggleRemoteAudio()"
-            disabled>
-        等待聲音連線
-    </button>
-
-    <br>
-
-    <button onclick="toggleFullscreen()">
-        全螢幕
-    </button>
-
+<!-- PC -->
+<div class="panel" id="receiverPanel" style="display:none">
+  <h3>電腦端：接收手機影像與聲音</h3>
+  <video id="remoteVideo" autoplay playsinline controls></video>
+  <p id="videoInfo" class="small">等待手機影像...</p>
+  <p id="audioInfo">等待手機麥克風聲音...</p>
+  <button id="audioButton" onclick="toggleRemoteAudio()" disabled>等待聲音連線</button>
+  <button onclick="toggleFullscreen()">全螢幕</button>
+  <hr>
+  <h3>TX NodeMCU：USB Serial 控制輸入</h3>
+  <p id="serialStatus" class="status">尚未連接 TX NodeMCU</p>
+  <button onclick="connectSerial()">連接 TX NodeMCU（Web Serial）</button>
+  <button class="danger" onclick="disconnectSerial()">中斷 USB Serial</button>
+  <div class="grid">
+    <div class="metric"><div class="small">A0／轉向</div><div class="value" id="pcA0">---</div></div>
+    <div class="metric"><div class="small">A1／油門</div><div class="value" id="pcA1">---</div></div>
+    <div class="metric"><div class="small">已送出筆數</div><div class="value" id="sentCount">0</div></div>
+  </div>
+  <p class="small">USB Serial 原始資料</p>
+  <div class="raw" id="serialRaw">尚未收到資料</div>
+  <hr>
+  <h3>手機控制資料通道</h3>
+  <p id="pcDataStatus" class="status">等待手機建立 DataChannel...</p>
+  <p class="small">電腦端不需要輸入手機 Peer ID；手機輸入本頁上方的 Peer ID 即可。</p>
 </div>
 
 <script>
-
-// =================================
-// PeerJS 雲端連線
-// =================================
-
-const peer = new Peer({
-    debug: 1
-});
-
-let localStream = null;
-let currentCall = null;
+// =====================================================
+// 共用 PeerJS：每個瀏覽器頁面只建立一個 Peer ID
+// =====================================================
+const peer = new Peer({debug:1});
 let role = null;
-
-// 手機端控制資料 DataChannel 與 NodeMCU WebSocket
-let controlConn = null;
+let localStream = null;
+let mediaCall = null;
+let dataConn = null;
 let ws = null;
 let receiveCount = 0;
-const WS_URL = "ws://10.46.190.231:81/";
-
-const statusText =
-    document.getElementById("status");
-
-
-// =================================
-// 螢幕持續喚醒功能
-// =================================
-
+let sentCount = 0;
 let wakeLock = null;
+let serialPort = null;
+let serialReader = null;
+let serialReadLoopActive = false;
+let serialBuffer = "";
+const WS_URL = "ws://10.46.190.231:81/";
+const $ = id => document.getElementById(id);
 
-async function keepScreenOn() {
-
-    try {
-
-        if (!("wakeLock" in navigator)) {
-
-            console.log("瀏覽器不支援 Screen Wake Lock");
-
-            return;
-
-        }
-
-        if (wakeLock && !wakeLock.released) {
-
-            return;
-
-        }
-
-        wakeLock =
-            await navigator.wakeLock.request("screen");
-
-        console.log("手機螢幕保持亮著");
-
-        wakeLock.addEventListener("release", function() {
-
-            console.log("螢幕喚醒鎖定已解除");
-
-            wakeLock = null;
-
-        });
-
-    }
-
-    catch(err) {
-
-        console.log("螢幕喚醒失敗：" + err.message);
-
-    }
-
-}
-
-
-// 回到網頁時重新取得喚醒鎖定
-
-document.addEventListener("visibilitychange", async function() {
-
-    if (
-        document.visibilityState === "visible" &&
-        localStream &&
-        localStream.getVideoTracks().some(
-            track => track.readyState === "live"
-        )
-    ) {
-
-        await keepScreenOn();
-
-    }
-
+peer.on("open", id => {
+  $("myID").textContent = id;
+  $("status").textContent = "PeerJS 雲端信令連線成功";
+});
+peer.on("error", err => {
+  $("status").textContent = "PeerJS 錯誤：" + err.type;
+  console.error(err);
+});
+peer.on("disconnected", () => {
+  $("status").textContent = "PeerJS 信令服務中斷；請確認網路後重新整理頁面";
 });
 
-
-// =================================
-// PeerJS 狀態
-// =================================
-
-peer.on("open", function(id) {
-
-    document.getElementById("myID").textContent = id;
-
-    statusText.textContent =
-        "雲端信令連線成功，等待操作";
-
+// 電腦接收手機 DataConnection。手機主動 peer.connect(電腦ID)
+peer.on("connection", conn => {
+  if (role !== "receiver") { conn.close(); return; }
+  if (dataConn && dataConn.open) dataConn.close();
+  dataConn = conn;
+  $("pcDataStatus").textContent = "手機控制資料通道連線中...";
+  conn.on("open", () => {
+    $("pcDataStatus").textContent = "DataChannel 已連線，可傳送控制資料";
+    sendSerialLatestNotice();
+  });
+  conn.on("data", data => console.log("手機端回傳訊息：", data));
+  conn.on("close", () => {
+    if (dataConn === conn) dataConn = null;
+    $("pcDataStatus").textContent = "手機控制資料通道已中斷";
+  });
+  conn.on("error", err => {
+    $("pcDataStatus").textContent = "DataChannel 錯誤：" + err.message;
+  });
 });
 
-peer.on("error", function(err) {
-
-    statusText.textContent =
-        "連線錯誤：" + err.type;
-
-    console.error(err);
-
+// 電腦接收手機攝影機／麥克風
+peer.on("call", call => {
+  if (role !== "receiver") { call.close(); return; }
+  if (mediaCall) mediaCall.close();
+  mediaCall = call;
+  $("status").textContent = "收到手機影像連線要求，正在接收...";
+  call.answer();
+  call.on("stream", async stream => {
+    const video = $("remoteVideo");
+    video.srcObject = stream;
+    video.muted = true;
+    const hasAudio = stream.getAudioTracks().length > 0;
+    $("audioInfo").textContent = hasAudio ? "已收到手機麥克風聲音（預設靜音）" : "沒有收到音訊";
+    $("audioButton").disabled = !hasAudio;
+    $("audioButton").textContent = hasAudio ? "開啟聲音" : "等待聲音連線";
+    try { await video.play(); } catch(e) { console.log("播放等待使用者操作", e); }
+    $("status").textContent = "手機影像與聲音已連線";
+    startFPSMonitor(video);
+  });
+  call.on("close", () => { resetRemoteVideo(); $("status").textContent = "手機影像連線已中斷"; });
+  call.on("error", err => { $("status").textContent = "影像連線錯誤：" + err.message; });
 });
-
-peer.on("disconnected", function() {
-
-    statusText.textContent =
-        "信令服務中斷，請重新整理網頁";
-
-});
-
-
-// =================================
-// 手機：接收電腦端 PeerJS 控制資料
-// =================================
-
-peer.on("connection", function(connection) {
-
-    // 只有手機發射端需要接收控制資料
-    if (role !== "sender") {
-        connection.close();
-        return;
-    }
-
-    // 避免同時保留多個控制資料連線
-    if (controlConn && controlConn.open) {
-        connection.close();
-        return;
-    }
-
-    controlConn = connection;
-
-    document.getElementById("dataStatus").textContent =
-        "收到電腦端連線，等待 DataChannel 開啟...";
-
-    controlConn.on("open", function() {
-        document.getElementById("dataStatus").textContent =
-            "WebRTC DataChannel 已連線，等待控制資料";
-    });
-
-    controlConn.on("data", function(data) {
-        receiveControlData(data);
-    });
-
-    controlConn.on("close", function() {
-        document.getElementById("dataStatus").textContent =
-            "電腦端控制資料連線已中斷";
-        controlConn = null;
-    });
-
-    controlConn.on("error", function(err) {
-        document.getElementById("dataStatus").textContent =
-            "DataChannel 錯誤：" + err.message;
-        console.error(err);
-    });
-
-});
-
-
-// =================================
-// 手機：啟動發射端
-// =================================
-
-async function startSender() {
-
-    role = "sender";
-
-    document.getElementById("senderPanel")
-        .style.display = "block";
-
-    document.getElementById("receiverPanel")
-        .style.display = "none";
-
-    if (localStream) {
-
-        await keepScreenOn();
-
-        return;
-
-    }
-
-    try {
-
-        localStream =
-            await navigator.mediaDevices.getUserMedia({
-
-                // 開啟手機麥克風
-                audio: {
-
-                    echoCancellation: true,
-
-                    noiseSuppression: true,
-
-                    autoGainControl: true
-
-                },
-
-                // 開啟手機後鏡頭
-                video: {
-
-                    facingMode: {
-                        ideal: "environment"
-                    },
-
-                    width: {
-                        ideal: 1280
-                    },
-
-                    height: {
-                        ideal: 720
-                    },
-
-                    frameRate: {
-                        ideal: 60,
-                        max: 60
-                    }
-
-                }
-
-            });
-
-
-        // 保持手機螢幕亮著
-        await keepScreenOn();
-
-
-        const video =
-            document.getElementById("localVideo");
-
-        video.srcObject = localStream;
-
-        await video.play();
-
-
-        // 顯示攝影機資訊
-        const videoTrack =
-            localStream.getVideoTracks()[0];
-
-        const settings = videoTrack.getSettings();
-
-        document.getElementById("cameraInfo").textContent =
-            "實際解析度：" +
-            settings.width + " × " +
-            settings.height +
-            " / FPS：" +
-            (settings.frameRate || "未知");
-
-
-        // 啟動麥克風按鈕
-        const micTrack =
-            localStream.getAudioTracks()[0];
-
-        micTrack.enabled = true;
-
-        updateMicrophoneButton();
-
-
-        statusText.textContent =
-            "手機鏡頭及麥克風已啟動";
-
-    }
-
-    catch(err) {
-
-        statusText.textContent =
-            "無法啟動攝影機或麥克風：" + err.message;
-
-        console.error(err);
-
-        if (localStream) {
-
-            localStream.getTracks().forEach(
-                track => track.stop()
-            );
-
-            localStream = null;
-        }
-
-        document.getElementById("micButton").disabled = true;
-
-        document.getElementById("micInfo").textContent =
-            "麥克風尚未啟動";
-
-    }
-
-}
-
-
-// =================================
-// 手機：麥克風開啟／關閉
-// =================================
-
-function toggleMicrophone() {
-
-    if (!localStream) return;
-
-    const micTrack =
-        localStream.getAudioTracks()[0];
-
-    if (!micTrack) {
-
-        alert("找不到手機麥克風");
-
-        return;
-
-    }
-
-    // 切換麥克風狀態
-    micTrack.enabled = !micTrack.enabled;
-
-    updateMicrophoneButton();
-
-}
-
-
-function updateMicrophoneButton() {
-
-    const micTrack =
-        localStream &&
-        localStream.getAudioTracks()[0];
-
-    const button =
-        document.getElementById("micButton");
-
-    const info =
-        document.getElementById("micInfo");
-
-    if (!micTrack) {
-
-        button.disabled = true;
-
-        button.textContent = "麥克風尚未啟動";
-
-        info.textContent = "麥克風未啟動";
-
-        return;
-
-    }
-
-    button.disabled = false;
-
-    if (micTrack.enabled) {
-
-        button.textContent = "關閉麥克風";
-
-        info.textContent = "麥克風：開啟，正在傳送聲音";
-
-    }
-
-    else {
-
-        button.textContent = "開啟麥克風";
-
-        info.textContent = "麥克風：已關閉";
-
-    }
-
-}
-
-
-// =================================
-// 手機：連接電腦
-// =================================
-
-function connectReceiver() {
-
-    const remoteID =
-        document.getElementById("remoteID")
-        .value.trim();
-
-    if (!remoteID) {
-
-        alert("請輸入電腦 Peer ID");
-
-        return;
-
-    }
-
-    if (!localStream) {
-
-        alert("請先啟動手機鏡頭及麥克風");
-
-        return;
-
-    }
-
-    if (!peer.open) {
-
-        alert("雲端服務尚未連線");
-
-        return;
-
-    }
-
-    statusText.textContent =
-        "正在建立影像及聲音連線...";
-
-    currentCall = peer.call(
-        remoteID,
-        localStream
-    );
-
-    if (!currentCall) {
-
-        statusText.textContent =
-            "無法建立連線";
-
-        return;
-
-    }
-
-    currentCall.on("stream", function(stream) {
-
-        statusText.textContent =
-            "影像及聲音連線成功";
-
-    });
-
-    currentCall.on("close", function() {
-
-        statusText.textContent =
-            "影像連線已結束";
-
-    });
-
-    currentCall.on("error", function(err) {
-
-        statusText.textContent =
-            "影像連線錯誤：" + err.message;
-
-    });
-
-}
-
-
-// =================================
-// 電腦：接收端
-// =================================
 
 function startReceiver() {
-
-    role = "receiver";
-
-    document.getElementById("receiverPanel")
-        .style.display = "block";
-
-    document.getElementById("senderPanel")
-        .style.display = "none";
-
-    statusText.textContent =
-        "接收端已準備，等待手機連線";
-
+  role = "receiver";
+  $("receiverPanel").style.display = "block";
+  $("senderPanel").style.display = "none";
+  $("status").textContent = "電腦接收端已準備；請將上方 Peer ID 輸入手機";
 }
 
-
-// =================================
-// 電腦：接收手機影像及聲音
-// =================================
-
-peer.on("call", function(call) {
-
-    if (role !== "receiver") {
-
-        call.close();
-
-        return;
-
-    }
-
-    if (currentCall) {
-
-        currentCall.close();
-
-    }
-
-    currentCall = call;
-
-    statusText.textContent =
-        "收到手機連線要求，正在接收...";
-
-    call.answer();
-
-    call.on("stream", async function(stream) {
-
-        const video =
-            document.getElementById("remoteVideo");
-
-        video.srcObject = stream;
-
-        // 預設靜音，避免瀏覽器阻擋自動播放
-        video.muted = true;
-
-        const audioTracks =
-            stream.getAudioTracks();
-
-        if (audioTracks.length > 0) {
-
-            document.getElementById("audioInfo")
-                .textContent = "已收到手機麥克風聲音";
-
-            document.getElementById("audioButton")
-                .disabled = false;
-
-            document.getElementById("audioButton")
-                .textContent = "開啟聲音";
-
-        }
-
-        else {
-
-            document.getElementById("audioInfo")
-                .textContent = "沒有收到音訊";
-
-            document.getElementById("audioButton")
-                .disabled = true;
-
-        }
-
-        try {
-
-            await video.play();
-
-        }
-
-        catch(err) {
-
-            console.log("播放需要使用者操作", err);
-
-        }
-
-        statusText.textContent =
-            "已成功接收手機影像及聲音";
-
-        startFPSMonitor(video);
-
+async function startSender() {
+  role = "sender";
+  $("senderPanel").style.display = "block";
+  $("receiverPanel").style.display = "none";
+  if (localStream) { await keepScreenOn(); return; }
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},
+      video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:60,max:60}}
     });
-
-
-    call.on("close", function() {
-
-        statusText.textContent =
-            "手機已斷開";
-
-        resetRemoteAudio();
-
-    });
-
-    call.on("error", function(err) {
-
-        statusText.textContent =
-            "接收錯誤：" + err.message;
-
-    });
-
-});
-
-
-// =================================
-// 電腦：聲音播放／靜音
-// =================================
-
-async function toggleRemoteAudio() {
-
-    const video =
-        document.getElementById("remoteVideo");
-
-    const button =
-        document.getElementById("audioButton");
-
-    const info =
-        document.getElementById("audioInfo");
-
-    if (!video.srcObject) return;
-
-    if (video.muted) {
-
-        // 開啟聲音
-        video.muted = false;
-
-        try {
-
-            await video.play();
-
-            button.textContent = "靜音";
-
-            info.textContent =
-                "聲音播放中";
-
-        }
-
-        catch(err) {
-
-            video.muted = true;
-
-            button.textContent = "開啟聲音";
-
-            info.textContent =
-                "瀏覽器阻擋聲音播放，請再按一次";
-
-            console.log(err);
-
-        }
-
-    }
-
-    else {
-
-        // 關閉聲音
-        video.muted = true;
-
-        button.textContent = "開啟聲音";
-
-        info.textContent =
-            "聲音已靜音";
-
-    }
-
+    await keepScreenOn();
+    $("localVideo").srcObject = localStream;
+    await $("localVideo").play();
+    const v = localStream.getVideoTracks()[0].getSettings();
+    $("cameraInfo").textContent = `實際解析度：${v.width} × ${v.height}／FPS：${v.frameRate || "未知"}`;
+    updateMicButton();
+    $("status").textContent = "手機鏡頭及麥克風已啟動";
+  } catch(err) {
+    $("status").textContent = "無法啟動鏡頭或麥克風：" + err.message;
+    console.error(err);
+    if (localStream) localStream.getTracks().forEach(t=>t.stop());
+    localStream = null;
+  }
 }
 
-
-// 重設電腦聲音狀態
-
-function resetRemoteAudio() {
-
-    const video =
-        document.getElementById("remoteVideo");
-
-    video.muted = true;
-
-    video.srcObject = null;
-
-    document.getElementById("audioButton")
-        .disabled = true;
-
-    document.getElementById("audioButton")
-        .textContent = "等待聲音連線";
-
-    document.getElementById("audioInfo")
-        .textContent = "等待手機聲音...";
-
+async function connectComputer() {
+  const target = $("computerPeerID").value.trim();
+  if (!target) { alert("請輸入電腦端 Peer ID"); return; }
+  if (!peer.open) { alert("PeerJS 尚未連線"); return; }
+  if (!localStream) { alert("請先啟動手機發射端並開啟鏡頭"); return; }
+  disconnectPeerLinks(false);
+  $("mediaStatus").textContent = "正在建立影像／聲音連線...";
+  $("dataStatus").textContent = "正在建立控制資料連線...";
+  // 影像與手機麥克風：手機呼叫電腦 Peer ID
+  mediaCall = peer.call(target, localStream);
+  if (!mediaCall) $("mediaStatus").textContent = "影像連線建立失敗";
+  else {
+    mediaCall.on("stream", () => { $("mediaStatus").textContent = "影像／聲音連線已建立"; });
+    mediaCall.on("close", () => { $("mediaStatus").textContent = "影像連線已中斷"; });
+    mediaCall.on("error", e => { $("mediaStatus").textContent = "影像錯誤：" + e.message; });
+  }
+  // 控制資料：手機主動連到同一個電腦 Peer ID，PC 可在此通道傳資料給手機
+  dataConn = peer.connect(target, {reliable:true});
+  if (!dataConn) { $("dataStatus").textContent = "控制資料連線建立失敗"; return; }
+  dataConn.on("open", () => { $("dataStatus").textContent = "控制 DataChannel 已連線，等待控制資料"; });
+  dataConn.on("data", receiveControlData);
+  dataConn.on("close", () => { if (dataConn) dataConn = null; $("dataStatus").textContent = "控制 DataChannel 已中斷"; });
+  dataConn.on("error", e => { $("dataStatus").textContent = "DataChannel 錯誤：" + e.message; });
 }
 
+function disconnectPeerLinks(update=true) {
+  if (mediaCall) { try { mediaCall.close(); } catch(e){} mediaCall=null; }
+  if (dataConn) { try { dataConn.close(); } catch(e){} dataConn=null; }
+  if (update) { $("mediaStatus").textContent="影像連線已中斷"; $("dataStatus").textContent="控制資料連線已中斷"; }
+}
+function disconnectComputer() { disconnectPeerLinks(true); }
 
-// =================================
-// 接收端 FPS 監測
-// =================================
-
-function startFPSMonitor(video) {
-
-    if (!video.requestVideoFrameCallback) {
-
-        document.getElementById("videoInfo").textContent =
-            "目前瀏覽器不支援 FPS 監測";
-
-        return;
-
+function receiveControlData(raw) {
+  let d = raw;
+  if (typeof d === "string") {
+    try { d = JSON.parse(d); }
+    catch(e) {
+      const parsed = parseControlLine(d);
+      if (!parsed) { $("rtcRaw").textContent = "格式錯誤：" + raw; return; }
+      d = parsed;
     }
-
-    let count = 0;
-
-    let lastTime = performance.now();
-
-    function frame() {
-
-        count++;
-
-        const now = performance.now();
-
-        if (now - lastTime >= 1000) {
-
-            const fps = Math.round(
-                count * 1000 / (now - lastTime)
-            );
-
-            document.getElementById("videoInfo")
-                .textContent =
-                "解析度：" +
-                video.videoWidth + " × " +
-                video.videoHeight +
-                " | 接收 FPS：" + fps;
-
-            count = 0;
-
-            lastTime = now;
-
-        }
-
-        video.requestVideoFrameCallback(frame);
-
-    }
-
-    video.requestVideoFrameCallback(frame);
-
+  }
+  if (!d || !Number.isFinite(Number(d.a0)) || !Number.isFinite(Number(d.a1))) return;
+  const a0 = Math.round(Number(d.a0));
+  const a1 = Math.round(Number(d.a1));
+  $("rxA0").textContent = a0;
+  $("rxA1").textContent = a1;
+  $("rtcRaw").textContent = typeof raw === "string" ? raw : JSON.stringify(raw);
+  receiveCount++;
+  $("receiveCount").textContent = receiveCount;
+  forwardToNodeMCU(a0,a1);
 }
 
-
-// =================================
-// 接收 A0、A1 並轉送至 NodeMCU
-// =================================
-
-function receiveControlData(data) {
-
-    console.log("收到電腦端控制資料：", data);
-
-    if (typeof data === "string") {
-        try {
-            data = JSON.parse(data);
-        } catch (err) {
-            console.error("控制資料 JSON 格式錯誤：", data);
-            document.getElementById("rtcRaw").textContent =
-                "格式錯誤：" + data;
-            return;
-        }
-    }
-
-    if (
-        !data ||
-        !Number.isFinite(Number(data.a0)) ||
-        !Number.isFinite(Number(data.a1))
-    ) {
-        console.warn("控制資料缺少有效的 a0 / a1：", data);
-        return;
-    }
-
-    const a0 = Number(data.a0);
-    const a1 = Number(data.a1);
-
-    document.getElementById("rxA0").textContent = a0;
-    document.getElementById("rxA1").textContent = a1;
-    document.getElementById("rtcRaw").textContent =
-        JSON.stringify(data);
-
-    receiveCount++;
-    document.getElementById("receiveCount").textContent =
-        receiveCount;
-
-    forwardToNodeMCU(a0, a1);
-
+function parseControlLine(line) {
+  const s = String(line).trim();
+  let m = s.match(/A0\s*[=:]\s*(-?\d+)\s*[,;\s]+A1\s*[=:]\s*(-?\d+)/i);
+  if (m) return {a0:Number(m[1]),a1:Number(m[2])};
+  m = s.match(/^\s*(-?\d+)\s*,\s*(-?\d+)(?:\s*,\s*(-?\d+))?\s*$/);
+  if (m) return {a0:Number(m[1]),a1:Number(m[2])};
+  return null;
 }
 
-
-// =================================
-// 手機：連接 RX NodeMCU WebSocket
-// =================================
-
+// 手機 WebSocket：保持 RX 原本三欄位格式 A0,A1,0
 function connectWS() {
-
-    if (ws && (
-        ws.readyState === WebSocket.OPEN ||
-        ws.readyState === WebSocket.CONNECTING
-    )) {
-        return;
-    }
-
-    document.getElementById("wsStatus").textContent =
-        "正在連線：" + WS_URL;
-
-    try {
-        ws = new WebSocket(WS_URL);
-
-        ws.onopen = function() {
-            document.getElementById("wsStatus").textContent =
-                "WebSocket 連線成功！";
-            document.getElementById("wsRaw").textContent =
-                "已連線至 " + WS_URL;
-        };
-
-        ws.onmessage = function(event) {
-            document.getElementById("wsRaw").textContent =
-                "收到 NodeMCU 資料：" + event.data;
-        };
-
-        ws.onerror = function(error) {
-            document.getElementById("wsStatus").textContent =
-                "WebSocket 連線錯誤";
-            console.error(error);
-        };
-
-        ws.onclose = function() {
-            document.getElementById("wsStatus").textContent =
-                "WebSocket 已關閉／Disconnected";
-        };
-
-    } catch (err) {
-        document.getElementById("wsStatus").textContent =
-            "連線失敗：" + err.message;
-        document.getElementById("wsRaw").textContent =
-            err.message;
-    }
-
+  if (ws && (ws.readyState===WebSocket.OPEN || ws.readyState===WebSocket.CONNECTING)) return;
+  $("wsStatus").textContent = "正在連接 " + WS_URL;
+  try {
+    ws = new WebSocket(WS_URL);
+    ws.onopen = () => { $("wsStatus").textContent = "WebSocket 已連線至 RX NodeMCU"; $("wsRaw").textContent="連線成功："+WS_URL; };
+    ws.onmessage = e => { $("wsRaw").textContent = "RX：" + e.data; };
+    ws.onerror = e => { $("wsStatus").textContent = "WebSocket 發生錯誤；請檢查 RX IP、Wi-Fi 與瀏覽器安全限制"; console.error(e); };
+    ws.onclose = () => { $("wsStatus").textContent = "WebSocket 已中斷"; };
+  } catch(e) { $("wsStatus").textContent = "WebSocket 建立失敗："+e.message; }
 }
-
-
-// =================================
-// 將控制資料轉送至 RX NodeMCU
-// =================================
-
-function forwardToNodeMCU(a0, a1) {
-
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        // 維持原本三欄位資料格式，不更改 RX 端解析方式
-        const message = `${a0},${a1},0`;
-        ws.send(message);
-        document.getElementById("wsRaw").textContent =
-            "已轉送：" + message;
-    }
-
+function forwardToNodeMCU(a0,a1) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    $("wsRaw").textContent = "未送出：WebSocket 尚未連線";
+    return;
+  }
+  const payload = `${a0},${a1},0`;
+  ws.send(payload);
+  $("wsRaw").textContent = "已送出：" + payload;
 }
-
-
-// =================================
-// WebSocket 測試傳送
-// =================================
-
-function sendData() {
-
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send("120,85,0");
-        document.getElementById("wsRaw").textContent =
-            "已傳送測試資料：120,85,0";
-    } else {
-        alert("尚未連接 NodeMCU");
-    }
-
+function sendTestData() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { alert("請先連接 NodeMCU WebSocket"); return; }
+  ws.send("120,85,0");
+  $("wsRaw").textContent = "已送出測試資料：120,85,0";
 }
-
-
-// =================================
-// 中斷 WebSocket
-// =================================
-
 function disconnectWS() {
-
-    if (ws) {
-        const oldWS = ws;
-        ws = null;
-        oldWS.close();
-    }
-
-    document.getElementById("wsStatus").textContent =
-        "WebSocket 已由使用者中斷";
-
+  if (ws) { try { ws.close(); } catch(e){} ws=null; }
+  $("wsStatus").textContent = "已手動中斷 WebSocket";
 }
 
+// 電腦 Web Serial：讀取 TX NodeMCU 並送進 DataChannel
+// 支援 A0=477,A1=559 與 477,559,0 兩種行格式
+async function connectSerial() {
+  if (!('serial' in navigator)) {
+    $("serialStatus").textContent = "此瀏覽器不支援 Web Serial；請使用桌面版 Chrome／Edge 並以 HTTPS 或 localhost 開啟";
+    return;
+  }
+  try {
+    serialPort = await navigator.serial.requestPort();
+    await serialPort.open({baudRate:9600});
+    $("serialStatus").textContent = "TX NodeMCU USB Serial 已開啟（9600 baud）";
+    serialReadLoopActive = true;
+    const decoder = new TextDecoder();
+    while (serialPort && serialPort.readable && serialReadLoopActive) {
+      serialReader = serialPort.readable.getReader();
+      try {
+        while (serialReadLoopActive) {
+          const {value,done} = await serialReader.read();
+          if (done) break;
+          if (value) {
+            serialBuffer += decoder.decode(value,{stream:true});
+            let idx;
+            while ((idx=serialBuffer.indexOf('\n')) >= 0) {
+              const line = serialBuffer.slice(0,idx).replace(/\r/g,'').trim();
+              serialBuffer = serialBuffer.slice(idx+1);
+              if (line) processSerialLine(line);
+            }
+            if (serialBuffer.length > 500) serialBuffer = serialBuffer.slice(-200);
+          }
+        }
+      } catch(err) {
+        if (serialReadLoopActive) throw err;
+      } finally {
+        try { serialReader.releaseLock(); } catch(e){}
+        serialReader = null;
+      }
+      break;
+    }
+  } catch(err) {
+    $("serialStatus").textContent = "USB Serial 錯誤／未連接：" + err.message;
+    console.error(err);
+  }
+}
+function processSerialLine(line) {
+  $("serialRaw").textContent = line;
+  const v = parseControlLine(line);
+  if (!v) return;
+  $("pcA0").textContent = v.a0;
+  $("pcA1").textContent = v.a1;
+  if (dataConn && dataConn.open) {
+    dataConn.send({a0:v.a0,a1:v.a1});
+    sentCount++;
+    $("sentCount").textContent = sentCount;
+  } else {
+    $("pcDataStatus").textContent = "USB 已讀取，但手機 DataChannel 尚未連線；控制資料未送出";
+  }
+}
+function sendSerialLatestNotice() {
+  if (serialPort) $("pcDataStatus").textContent = "DataChannel 已連線；USB Serial 讀取中";
+}
+async function disconnectSerial() {
+  serialReadLoopActive = false;
+  if (serialReader) { try { await serialReader.cancel(); } catch(e){} }
+  if (serialPort) {
+    try { await serialPort.close(); } catch(e) { console.log(e); }
+    serialPort = null;
+  }
+  $("serialStatus").textContent = "USB Serial 已中斷";
+}
 
-// =================================
-// 停止手機鏡頭及麥克風
-// =================================
-
+// 音訊、FPS、螢幕喚醒與其他介面
+function updateMicButton() {
+  const track = localStream && localStream.getAudioTracks()[0];
+  const b = $("micButton");
+  if (!track) { b.disabled=true; b.textContent="麥克風尚未啟動"; $("micInfo").textContent="麥克風未啟動"; return; }
+  b.disabled=false;
+  b.textContent=track.enabled ? "關閉麥克風" : "開啟麥克風";
+  $("micInfo").textContent=track.enabled ? "麥克風：開啟，正在傳送聲音" : "麥克風：已關閉";
+}
+function toggleMicrophone() {
+  const track = localStream && localStream.getAudioTracks()[0];
+  if (!track) return;
+  track.enabled = !track.enabled;
+  updateMicButton();
+}
+async function keepScreenOn() {
+  try {
+    if (!('wakeLock' in navigator)) return;
+    if (wakeLock && !wakeLock.released) return;
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release',()=>{wakeLock=null;});
+  } catch(e) { console.log('Wake Lock 無法啟動：',e); }
+}
+document.addEventListener('visibilitychange', async()=>{
+  if (document.visibilityState==='visible' && localStream && localStream.getVideoTracks().some(t=>t.readyState==='live')) await keepScreenOn();
+});
 async function stopCamera() {
-
-    if (currentCall) {
-
-        currentCall.close();
-
-        currentCall = null;
-
-    }
-
-    if (localStream) {
-
-        localStream.getTracks().forEach(
-            track => track.stop()
-        );
-
-        localStream = null;
-
-    }
-
-    // 解除螢幕喚醒鎖定
-    if (wakeLock) {
-
-        try {
-
-            await wakeLock.release();
-
-        }
-
-        catch(err) {
-
-            console.log("解除喚醒鎖定失敗", err);
-
-        }
-
-        wakeLock = null;
-
-    }
-
-    document.getElementById("localVideo")
-        .srcObject = null;
-
-    document.getElementById("cameraInfo")
-        .textContent = "鏡頭已停止";
-
-    document.getElementById("micInfo")
-        .textContent = "麥克風已停止";
-
-    document.getElementById("micButton")
-        .disabled = true;
-
-    document.getElementById("micButton")
-        .textContent = "麥克風尚未啟動";
-
-    statusText.textContent =
-        "手機鏡頭及麥克風已停止";
-
+  disconnectPeerLinks(true);
+  if (localStream) { localStream.getTracks().forEach(t=>t.stop()); localStream=null; }
+  $("localVideo").srcObject=null;
+  $("cameraInfo").textContent="鏡頭已停止";
+  updateMicButton();
+  if (wakeLock) { try { await wakeLock.release(); } catch(e){} wakeLock=null; }
+  $("status").textContent="手機鏡頭及麥克風已停止";
 }
-
-
-// =================================
-// 全螢幕
-// =================================
-
+async function toggleRemoteAudio() {
+  const v=$("remoteVideo");
+  if (!v.srcObject) return;
+  v.muted=!v.muted;
+  try { if (!v.muted) await v.play(); } catch(e) { v.muted=true; }
+  $("audioButton").textContent=v.muted ? "開啟聲音" : "靜音";
+  $("audioInfo").textContent=v.muted ? "聲音已靜音" : "聲音播放中";
+}
+function resetRemoteVideo() {
+  const v=$("remoteVideo"); v.muted=true; v.srcObject=null;
+  $("audioButton").disabled=true; $("audioButton").textContent="等待聲音連線";
+  $("audioInfo").textContent="等待手機麥克風聲音...";
+  $("videoInfo").textContent="等待手機影像...";
+}
+function startFPSMonitor(video) {
+  if (!video.requestVideoFrameCallback) { $("videoInfo").textContent="瀏覽器不支援 FPS 監測"; return; }
+  let frames=0,last=performance.now();
+  function frame() {
+    frames++; const now=performance.now();
+    if (now-last>=1000) {
+      const fps=Math.round(frames*1000/(now-last));
+      $("videoInfo").textContent=`解析度：${video.videoWidth} × ${video.videoHeight}／接收 FPS：${fps}`;
+      frames=0; last=now;
+    }
+    video.requestVideoFrameCallback(frame);
+  }
+  video.requestVideoFrameCallback(frame);
+}
 function toggleFullscreen() {
-
-    const video =
-        document.getElementById("remoteVideo");
-
-    if (!document.fullscreenElement) {
-
-        video.requestFullscreen();
-
-    }
-
-    else {
-
-        document.exitFullscreen();
-
-    }
-
+  const v=$("remoteVideo");
+  if (!document.fullscreenElement) { if(v.requestFullscreen) v.requestFullscreen(); }
+  else document.exitFullscreen();
 }
-
 </script>
-
 </body>
 </html>
+
