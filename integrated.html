@@ -103,8 +103,8 @@ let serialPort = null;
 let serialReader = null;
 let serialReadLoopActive = false;
 let serialBuffer = "";
-//const WS_URL = "ws://10.46.190.231:81/";
-const WS_URL = "ws://rc-car.local:81/";
+const WS_URL = "ws://10.46.190.231:81/";
+//const WS_URL = "ws://rc-car.local:81/";
 const $ = id => document.getElementById(id);
 
 peer.on("open", id => {
