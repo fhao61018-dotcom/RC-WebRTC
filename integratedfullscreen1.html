@@ -29,7 +29,6 @@ hr{border:0;border-top:1px solid #52616b;margin:18px 0}
 .danger{background:#a83232}
 .muted{color:#b8c5ce}
 
-/* 影片與監控數據共用全螢幕容器 */
 .fullscreen-area{
   width:100%;
   max-width:900px;
@@ -89,8 +88,6 @@ hr{border:0;border-top:1px solid #52616b;margin:18px 0}
   margin:0;
   border-radius:0;
 }
-
-/* 全螢幕時，監控列固定在最上方 */
 .fullscreen-area:fullscreen{
   width:100vw;
   height:100vh;
@@ -183,12 +180,10 @@ hr{border:0;border-top:1px solid #52616b;margin:18px 0}
       <div class="small">A0／轉向</div>
       <div class="value" id="rxA0">---</div>
     </div>
-
     <div class="metric">
       <div class="small">A1／油門</div>
       <div class="value" id="rxA1">---</div>
     </div>
-
     <div class="metric">
       <div class="small">接收次數</div>
       <div class="value" id="receiveCount">0</div>
@@ -216,7 +211,6 @@ hr{border:0;border-top:1px solid #52616b;margin:18px 0}
       <div class="value" id="wsBuffer">0</div>
       <div class="small">Bytes</div>
     </div>
-
     <div class="metric">
       <div class="small">緩衝區最高值</div>
       <div class="value" id="wsBufferMax">0</div>
@@ -241,7 +235,6 @@ hr{border:0;border-top:1px solid #52616b;margin:18px 0}
 
   <h3>電腦端：接收手機影像與聲音</h3>
 
-  <!-- 全螢幕區域：上方狀態與四筆監控數據 -->
   <div id="fullscreenArea" class="fullscreen-area">
     <div class="fullscreen-monitor">
 
@@ -289,6 +282,10 @@ hr{border:0;border-top:1px solid #52616b;margin:18px 0}
 
   <button onclick="toggleFullscreen()">全螢幕</button>
 
+  <!-- 新增：電腦遠端控制手機 WebSocket -->
+  <button onclick="remoteReconnectWS()">遠端重新連接 RX NodeMCU</button>
+  <p id="remoteWSCommandStatus" class="small">遠端控制：等待操作</p>
+
   <hr>
 
   <h3>TX NodeMCU：USB Serial 控制輸入</h3>
@@ -303,12 +300,10 @@ hr{border:0;border-top:1px solid #52616b;margin:18px 0}
       <div class="small">A0／轉向</div>
       <div class="value" id="pcA0">---</div>
     </div>
-
     <div class="metric">
       <div class="small">A1／油門</div>
       <div class="value" id="pcA1">---</div>
     </div>
-
     <div class="metric">
       <div class="small">已送出筆數</div>
       <div class="value" id="sentCount">0</div>
@@ -372,30 +367,14 @@ const WS_URL = "ws://10.46.190.231:81/";
 
 const $ = id => document.getElementById(id);
 
-
-// =====================================================
-// WebSocket 監控變數（手機端）
-// =====================================================
-
 let wsBufferMax = 0;
 let wsMonitorTimer = null;
-
-
-// =====================================================
-// PeerJS 監控變數（電腦端）
-// =====================================================
 
 let peerBufferMax = 0;
 let peerMonitorTimer = null;
 
-
-// =====================================================
-// 手機監測資料回傳計時器
-// =====================================================
-
 let phoneMonitorReportTimer = null;
 
-// 電腦端最後一次收到手機 WebSocket 狀態回報的時間
 let lastPhoneMonitorTime = 0;
 let pcMonitorWatchdogTimer = null;
 
@@ -405,28 +384,18 @@ let pcMonitorWatchdogTimer = null;
 // =====================================================
 
 peer.on("open", id => {
-
   $("myID").textContent = id;
-
   $("status").textContent = "PeerJS 雲端信令連線成功";
-
 });
-
 
 peer.on("error", err => {
-
   $("status").textContent = "PeerJS 錯誤：" + err.type;
-
   console.error(err);
-
 });
 
-
 peer.on("disconnected", () => {
-
   $("status").textContent =
     "PeerJS 信令服務中斷；請確認網路後重新整理頁面";
-
 });
 
 
@@ -437,17 +406,12 @@ peer.on("disconnected", () => {
 peer.on("connection", conn => {
 
   if (role !== "receiver") {
-
     conn.close();
-
     return;
-
   }
 
   if (dataConn) {
-
     try { dataConn.close(); } catch(e){}
-
   }
 
   dataConn = conn;
@@ -457,34 +421,23 @@ peer.on("connection", conn => {
   $("pcDataStatus").textContent = "手機控制資料通道連線中...";
 
   conn.on("open", () => {
-
     if (dataConn !== conn) return;
 
     $("pcDataStatus").textContent =
       "DataChannel 已連線，可傳送控制資料";
 
     sendSerialLatestNotice();
-
     startPeerMonitor(conn);
-
   });
-
 
   conn.on("data", data => {
-
     if (dataConn !== conn) return;
-
     handlePCData(data);
-
   });
 
-
   conn.on("close", () => {
-
     if (dataConn === conn) {
-
       dataConn = null;
-
       stopPeerMonitor();
 
       $("pcDataStatus").textContent =
@@ -493,24 +446,15 @@ peer.on("connection", conn => {
       setPCFullscreenWSStatus(false);
       lastPhoneMonitorTime = 0;
       $("peerBuffer").textContent = "---";
-
       $("pcWSStatus").textContent = "DataChannel 已中斷";
-
-      $("monitorLastUpdate").textContent =
-        "監測資料連線已中斷";
-
+      $("monitorLastUpdate").textContent = "監測資料連線已中斷";
     }
-
   });
 
-
   conn.on("error", err => {
-
     $("pcDataStatus").textContent =
       "DataChannel 錯誤：" + err.message;
-
     setPCFullscreenWSStatus(false);
-
   });
 
 });
@@ -523,11 +467,8 @@ peer.on("connection", conn => {
 peer.on("call", call => {
 
   if (role !== "receiver") {
-
     call.close();
-
     return;
-
   }
 
   if (mediaCall) mediaCall.close();
@@ -542,9 +483,7 @@ peer.on("call", call => {
   call.on("stream", async stream => {
 
     const video = $("remoteVideo");
-
     video.srcObject = stream;
-
     video.muted = true;
 
     const hasAudio = stream.getAudioTracks().length > 0;
@@ -560,36 +499,23 @@ peer.on("call", call => {
       : "等待聲音連線";
 
     try {
-
       await video.play();
-
     } catch(e) {
-
       console.log("播放等待使用者操作", e);
-
     }
 
     $("status").textContent = "手機影像與聲音已連線";
-
     startFPSMonitor(video);
-
   });
-
 
   call.on("close", () => {
-
     resetRemoteVideo();
-
     $("status").textContent = "手機影像連線已中斷";
-
   });
 
-
   call.on("error", err => {
-
     $("status").textContent =
       "影像連線錯誤：" + err.message;
-
   });
 
 });
@@ -600,33 +526,23 @@ peer.on("call", call => {
 // =====================================================
 
 function startReceiver() {
-
   role = "receiver";
-
   $("receiverPanel").style.display = "block";
-
   $("senderPanel").style.display = "none";
-
   $("status").textContent =
     "電腦接收端已準備；請將上方 Peer ID 輸入手機";
-
 }
 
 
 async function startSender() {
 
   role = "sender";
-
   $("senderPanel").style.display = "block";
-
   $("receiverPanel").style.display = "none";
 
   if (localStream) {
-
     await keepScreenOn();
-
     return;
-
   }
 
   try {
@@ -651,7 +567,6 @@ async function startSender() {
     await keepScreenOn();
 
     $("localVideo").srcObject = localStream;
-
     await $("localVideo").play();
 
     const v = localStream.getVideoTracks()[0].getSettings();
@@ -660,7 +575,6 @@ async function startSender() {
       `實際解析度：${v.width} × ${v.height}／FPS：${v.frameRate || "未知"}`;
 
     updateMicButton();
-
     $("status").textContent = "手機鏡頭及麥克風已啟動";
 
   } catch(err) {
@@ -671,15 +585,11 @@ async function startSender() {
     console.error(err);
 
     if (localStream) {
-
       localStream.getTracks().forEach(t => t.stop());
-
     }
 
     localStream = null;
-
   }
-
 }
 
 
@@ -692,27 +602,18 @@ async function connectComputer() {
   const target = $("computerPeerID").value.trim();
 
   if (!target) {
-
     alert("請輸入電腦端 Peer ID");
-
     return;
-
   }
 
   if (!peer.open) {
-
     alert("PeerJS 尚未連線");
-
     return;
-
   }
 
   if (!localStream) {
-
     alert("請先啟動手機發射端並開啟鏡頭");
-
     return;
-
   }
 
   disconnectPeerLinks(false);
@@ -726,83 +627,53 @@ async function connectComputer() {
   mediaCall = peer.call(target, localStream);
 
   if (!mediaCall) {
-
     $("mediaStatus").textContent = "影像連線建立失敗";
-
   } else {
 
     mediaCall.on("stream", () => {
-
-      $("mediaStatus").textContent =
-        "影像／聲音連線已建立";
-
+      $("mediaStatus").textContent = "影像／聲音連線已建立";
     });
 
     mediaCall.on("close", () => {
-
-      $("mediaStatus").textContent =
-        "影像連線已中斷";
-
+      $("mediaStatus").textContent = "影像連線已中斷";
     });
 
     mediaCall.on("error", e => {
-
-      $("mediaStatus").textContent =
-        "影像錯誤：" + e.message;
-
+      $("mediaStatus").textContent = "影像錯誤：" + e.message;
     });
-
   }
 
   dataConn = peer.connect(target, {reliable:true});
 
   if (!dataConn) {
-
-    $("dataStatus").textContent =
-      "控制資料連線建立失敗";
-
+    $("dataStatus").textContent = "控制資料連線建立失敗";
     return;
-
   }
 
   const thisConn = dataConn;
 
   dataConn.on("open", () => {
-
     if (dataConn !== thisConn) return;
 
     $("dataStatus").textContent =
       "控制 DataChannel 已連線，等待控制資料";
 
     startPhoneMonitorReport(thisConn);
-
   });
-
 
   dataConn.on("data", receiveControlData);
 
-
   dataConn.on("close", () => {
-
     if (dataConn === thisConn) {
-
       stopPhoneMonitorReport();
-
       dataConn = null;
-
-      $("dataStatus").textContent =
-        "控制 DataChannel 已中斷";
-
+      $("dataStatus").textContent = "控制 DataChannel 已中斷";
     }
-
   });
 
-
   dataConn.on("error", e => {
-
     $("dataStatus").textContent =
       "DataChannel 錯誤：" + e.message;
-
   });
 
 }
@@ -811,45 +682,32 @@ async function connectComputer() {
 function disconnectPeerLinks(update=true) {
 
   stopPhoneMonitorReport();
-
   stopPeerMonitor();
 
   if (mediaCall) {
-
     try { mediaCall.close(); } catch(e){}
-
     mediaCall = null;
-
   }
 
   if (dataConn) {
-
     try { dataConn.close(); } catch(e){}
-
     dataConn = null;
-
   }
 
   if (update) {
-
     $("mediaStatus").textContent = "影像連線已中斷";
-
     $("dataStatus").textContent = "控制資料連線已中斷";
-
   }
-
 }
 
 
 function disconnectComputer() {
-
   disconnectPeerLinks(true);
-
 }
 
 
 // =====================================================
-// 手機接收電腦控制資料
+// 手機接收電腦控制資料及遠端指令
 // =====================================================
 
 function receiveControlData(raw) {
@@ -857,28 +715,24 @@ function receiveControlData(raw) {
   let d = raw;
 
   if (typeof d === "string") {
-
     try {
-
       d = JSON.parse(d);
-
     } catch(e) {
-
       const parsed = parseControlLine(d);
 
       if (!parsed) {
-
-        $("rtcRaw").textContent =
-          "格式錯誤：" + raw;
-
+        $("rtcRaw").textContent = "格式錯誤：" + raw;
         return;
-
       }
 
       d = parsed;
-
     }
+  }
 
+  // 電腦端要求手機重新連接 RX NodeMCU WebSocket
+  if (d && d.type === "command" && d.command === "reconnect_ws") {
+    reconnectWSFromRemote();
+    return;
   }
 
   if (!d ||
@@ -886,22 +740,18 @@ function receiveControlData(raw) {
       !Number.isFinite(Number(d.a1))) return;
 
   const a0 = Math.round(Number(d.a0));
-
   const a1 = Math.round(Number(d.a1));
 
   $("rxA0").textContent = a0;
-
   $("rxA1").textContent = a1;
 
   $("rtcRaw").textContent =
     typeof raw === "string" ? raw : JSON.stringify(raw);
 
   receiveCount++;
-
   $("receiveCount").textContent = receiveCount;
 
   forwardToNodeMCU(a0,a1);
-
 }
 
 
@@ -914,12 +764,10 @@ function parseControlLine(line) {
   );
 
   if (m) {
-
     return {
       a0:Number(m[1]),
       a1:Number(m[2])
     };
-
   }
 
   m = s.match(
@@ -927,16 +775,13 @@ function parseControlLine(line) {
   );
 
   if (m) {
-
     return {
       a0:Number(m[1]),
       a1:Number(m[2])
     };
-
   }
 
   return null;
-
 }
 
 
@@ -949,9 +794,7 @@ function startWSMonitor() {
   clearInterval(wsMonitorTimer);
 
   wsBufferMax = 0;
-
   $("wsBuffer").textContent = "0";
-
   $("wsBufferMax").textContent = "0";
 
   wsMonitorTimer = setInterval(() => {
@@ -959,23 +802,17 @@ function startWSMonitor() {
     if (ws && ws.readyState === WebSocket.OPEN) {
 
       const size = ws.bufferedAmount;
-
       $("wsBuffer").textContent = size;
 
       if (size > wsBufferMax) {
-
         wsBufferMax = size;
-
         $("wsBufferMax").textContent = wsBufferMax;
-
       }
 
       console.log("WebSocket Buffer:", size, "Bytes");
-
     }
 
   }, 100);
-
 }
 
 
@@ -989,122 +826,165 @@ function connectWS() {
       (ws.readyState === WebSocket.OPEN ||
        ws.readyState === WebSocket.CONNECTING)) return;
 
-  $("wsStatus").textContent =
-    "正在連接 " + WS_URL;
+  $("wsStatus").textContent = "正在連接 " + WS_URL;
 
   try {
 
     ws = new WebSocket(WS_URL);
 
     ws.onopen = () => {
-
       $("wsStatus").textContent =
         "WebSocket 已連線至 RX NodeMCU";
 
-      $("wsRaw").textContent =
-        "連線成功：" + WS_URL;
+      $("wsRaw").textContent = "連線成功：" + WS_URL;
 
       startWSMonitor();
-
       sendPhoneMonitorReport();
-
     };
-
 
     ws.onmessage = e => {
-
       $("wsRaw").textContent = "RX：" + e.data;
-
     };
 
-
     ws.onerror = e => {
-
       $("wsStatus").textContent =
         "WebSocket 發生錯誤；請檢查 RX IP、Wi-Fi 與瀏覽器安全限制";
 
       console.error(e);
-
     };
 
-
     ws.onclose = () => {
-
       clearInterval(wsMonitorTimer);
-
       wsMonitorTimer = null;
 
       $("wsBuffer").textContent = "0";
-
-      $("wsStatus").textContent =
-        "WebSocket 已中斷";
+      $("wsStatus").textContent = "WebSocket 已中斷";
 
       sendPhoneMonitorReport();
-
     };
 
   } catch(e) {
 
     $("wsStatus").textContent =
       "WebSocket 建立失敗：" + e.message;
-
   }
-
 }
 
+
+// =====================================================
+// 遠端重新連接 RX NodeMCU
+// =====================================================
+
+// 手機收到電腦指令後，關閉舊 WebSocket 再重新建立連線
+function reconnectWSFromRemote() {
+
+  $("wsStatus").textContent =
+    "收到電腦指令，正在重新連接 RX NodeMCU...";
+
+  $("wsRaw").textContent = "遠端重新連線指令已執行";
+
+  clearInterval(wsMonitorTimer);
+  wsMonitorTimer = null;
+
+  const oldWS = ws;
+  ws = null;
+
+  // 移除舊連線事件，避免舊 socket 的 close 事件
+  // 覆蓋新連線的狀態
+  if (oldWS) {
+    oldWS.onopen = null;
+    oldWS.onmessage = null;
+    oldWS.onerror = null;
+    oldWS.onclose = null;
+
+    try {
+      oldWS.close();
+    } catch(e) {}
+  }
+
+  $("wsBuffer").textContent = "0";
+
+  wsBufferMax = 0;
+  $("wsBufferMax").textContent = "0";
+
+  // 稍等舊連線釋放，再執行原本的 connectWS()
+  setTimeout(() => {
+    connectWS();
+    sendPhoneMonitorReport();
+  }, 300);
+}
+
+
+// 電腦端按鈕：透過 PeerJS DataChannel 要求手機重新連接
+function remoteReconnectWS() {
+
+  if (!dataConn || !dataConn.open) {
+    $("remoteWSCommandStatus").textContent =
+      "遠端控制失敗：手機與電腦的 PeerJS DataChannel 尚未連線";
+
+    return;
+  }
+
+  try {
+
+    dataConn.send({
+      type: "command",
+      command: "reconnect_ws"
+    });
+
+    $("remoteWSCommandStatus").textContent =
+      "已送出重新連線指令，等待手機連接 RX NodeMCU...";
+
+  } catch(e) {
+
+    $("remoteWSCommandStatus").textContent =
+      "指令傳送失敗：" + e.message;
+  }
+}
+
+
+// =====================================================
+// 傳送 A0、A1 至 RX NodeMCU
+// =====================================================
 
 function forwardToNodeMCU(a0,a1) {
 
   if (!ws || ws.readyState !== WebSocket.OPEN) {
-
-    $("wsRaw").textContent =
-      "未送出：WebSocket 尚未連線";
-
+    $("wsRaw").textContent = "未送出：WebSocket 尚未連線";
     return;
-
   }
 
-  // 維持原本三欄位資料格式
+  // 原本三欄位資料格式完全不變
   const payload = `${a0},${a1},0`;
 
   ws.send(payload);
 
-  $("wsRaw").textContent =
-    "已送出：" + payload;
-
+  $("wsRaw").textContent = "已送出：" + payload;
 }
 
 
 function sendTestData() {
 
   if (!ws || ws.readyState !== WebSocket.OPEN) {
-
     alert("請先連接 NodeMCU WebSocket");
-
     return;
-
   }
 
   ws.send("120,85,0");
 
   $("wsRaw").textContent =
     "已送出測試資料：120,85,0";
-
 }
 
 
 function disconnectWS() {
 
   clearInterval(wsMonitorTimer);
-
   wsMonitorTimer = null;
 
   if (ws) {
-
     try { ws.close(); } catch(e){}
-
     ws = null;
-
   }
 
   $("wsBuffer").textContent = "0";
@@ -1113,7 +993,6 @@ function disconnectWS() {
     "已手動中斷 WebSocket";
 
   sendPhoneMonitorReport();
-
 }
 
 
@@ -1149,19 +1028,13 @@ function sendPhoneMonitorReport() {
     wsBufferMax: wsBufferMax,
 
     phoneTime: Date.now()
-
   };
 
   try {
-
     dataConn.send(report);
-
   } catch(e) {
-
     console.log("手機監測資料回傳失敗：", e);
-
   }
-
 }
 
 
@@ -1171,27 +1044,19 @@ function startPhoneMonitorReport(conn) {
 
   phoneMonitorReportTimer = setInterval(() => {
 
-    if (dataConn !== conn || !conn.open) {
-
-      return;
-
-    }
+    if (dataConn !== conn || !conn.open) return;
 
     sendPhoneMonitorReport();
 
   }, 500);
 
   sendPhoneMonitorReport();
-
 }
 
 
 function stopPhoneMonitorReport() {
-
   clearInterval(phoneMonitorReportTimer);
-
   phoneMonitorReportTimer = null;
-
 }
 
 
@@ -1202,33 +1067,22 @@ function stopPhoneMonitorReport() {
 function setPCFullscreenWSStatus(isConnected) {
 
   const el = $("pcWSFullscreenStatus");
-
   if (!el) return;
 
   if (isConnected) {
-
     el.textContent = "WebSocket 已連線至 RX NodeMCU";
-
     el.classList.remove("disconnected");
-
     el.classList.add("connected");
-
   } else {
-
     el.textContent = "WebSocket 已中斷";
-
     el.classList.remove("connected");
-
     el.classList.add("disconnected");
-
   }
-
 }
 
 
-// 手機每 500ms 回報一次；
-// 超過 2.5 秒沒有收到回報，就顯示中斷。
-
+// 手機每 500ms 回報一次；超過 2.5 秒沒有收到回報，
+// 電腦端就不再把舊的「已連線」當成即時狀態。
 if (pcMonitorWatchdogTimer) clearInterval(pcMonitorWatchdogTimer);
 
 pcMonitorWatchdogTimer = setInterval(() => {
@@ -1237,7 +1091,6 @@ pcMonitorWatchdogTimer = setInterval(() => {
       Date.now() - lastPhoneMonitorTime > 2500) {
 
     setPCFullscreenWSStatus(false);
-
   }
 
 }, 500);
@@ -1254,63 +1107,57 @@ function handlePCData(data) {
   if (typeof d === "string") {
 
     try {
-
       d = JSON.parse(d);
-
     } catch(e) {
-
       console.log("收到手機訊息：", data);
-
       return;
-
     }
-
   }
 
   if (!d || d.type !== "monitor") {
-
     console.log("手機端回傳訊息：", data);
-
     return;
-
   }
-
-  // 更新 WebSocket 目前緩衝區
 
   $("pcWSBuffer").textContent =
     d.wsBuffer === null ? "---" : d.wsBuffer;
-
-  // 更新 WebSocket 最高緩衝值
 
   $("pcWSBufferMax").textContent =
     Number.isFinite(Number(d.wsBufferMax))
       ? d.wsBufferMax
       : "---";
 
-  // 只有手機回報 OPEN，才顯示已連線
-
   const wsIsOpen = d.wsState === "OPEN";
 
   setPCFullscreenWSStatus(wsIsOpen);
 
   const stateText = {
-
     OPEN: "WebSocket 已連線至 RX NodeMCU",
-
     CONNECTING: "WebSocket 已中斷",
-
     CLOSING: "WebSocket 已中斷",
-
     CLOSED: "WebSocket 已中斷",
-
     DISCONNECTED: "WebSocket 已中斷"
-
   };
 
   $("pcWSStatus").textContent =
     stateText[d.wsState] || "WebSocket 已中斷";
 
-  // 記錄最後收到回報的時間
+  if (d.wsState === "OPEN") {
+
+    $("remoteWSCommandStatus").textContent =
+      "手機 WebSocket 已成功連接 RX NodeMCU";
+
+  } else if (
+    d.wsState === "CLOSED" ||
+    d.wsState === "DISCONNECTED"
+  ) {
+
+    if ($("remoteWSCommandStatus").textContent.includes("等待手機連接")) {
+
+      $("remoteWSCommandStatus").textContent =
+        "手機已收到指令，但 WebSocket 尚未連線成功";
+    }
+  }
 
   lastPhoneMonitorTime = Date.now();
 
@@ -1318,7 +1165,6 @@ function handlePCData(data) {
 
   $("monitorLastUpdate").textContent =
     "最後收到時間：" + now.toLocaleTimeString();
-
 }
 
 
@@ -1333,16 +1179,11 @@ function startPeerMonitor(conn) {
   peerBufferMax = 0;
 
   $("peerBuffer").textContent = "0";
-
   $("peerBufferMax").textContent = "0";
 
   peerMonitorTimer = setInterval(() => {
 
-    if (dataConn !== conn || !conn.open) {
-
-      return;
-
-    }
+    if (dataConn !== conn || !conn.open) return;
 
     const channel = conn.dataChannel;
 
@@ -1350,9 +1191,7 @@ function startPeerMonitor(conn) {
         typeof channel.bufferedAmount !== "number") {
 
       $("peerBuffer").textContent = "---";
-
       return;
-
     }
 
     const size = channel.bufferedAmount;
@@ -1360,27 +1199,19 @@ function startPeerMonitor(conn) {
     $("peerBuffer").textContent = size;
 
     if (size > peerBufferMax) {
-
       peerBufferMax = size;
-
-      $("peerBufferMax").textContent =
-        peerBufferMax;
-
+      $("peerBufferMax").textContent = peerBufferMax;
     }
 
     console.log("PeerJS Buffer:", size, "Bytes");
 
   }, 100);
-
 }
 
 
 function stopPeerMonitor() {
-
   clearInterval(peerMonitorTimer);
-
   peerMonitorTimer = null;
-
 }
 
 
@@ -1396,7 +1227,6 @@ async function connectSerial() {
       "此瀏覽器不支援 Web Serial；請使用桌面版 Chrome／Edge 並以 HTTPS 或 localhost 開啟";
 
     return;
-
   }
 
   try {
@@ -1445,17 +1275,12 @@ async function connectSerial() {
               serialBuffer = serialBuffer.slice(idx+1);
 
               if (line) processSerialLine(line);
-
             }
 
             if (serialBuffer.length > 500) {
-
               serialBuffer = serialBuffer.slice(-200);
-
             }
-
           }
-
         }
 
       } catch(err) {
@@ -1465,13 +1290,10 @@ async function connectSerial() {
       } finally {
 
         try { serialReader.releaseLock(); } catch(e){}
-
         serialReader = null;
-
       }
 
       break;
-
     }
 
   } catch(err) {
@@ -1480,9 +1302,7 @@ async function connectSerial() {
       "USB Serial 錯誤／未連接：" + err.message;
 
     console.error(err);
-
   }
-
 }
 
 
@@ -1495,12 +1315,9 @@ function processSerialLine(line) {
   if (!v) return;
 
   $("pcA0").textContent = v.a0;
-
   $("pcA1").textContent = v.a1;
 
   if (dataConn && dataConn.open) {
-
-    // 原本控制資料格式不變
 
     dataConn.send({
       a0:v.a0,
@@ -1508,28 +1325,22 @@ function processSerialLine(line) {
     });
 
     sentCount++;
-
     $("sentCount").textContent = sentCount;
 
   } else {
 
     $("pcDataStatus").textContent =
       "USB 已讀取，但手機 DataChannel 尚未連線；控制資料未送出";
-
   }
-
 }
 
 
 function sendSerialLatestNotice() {
 
   if (serialPort) {
-
     $("pcDataStatus").textContent =
       "DataChannel 已連線；USB Serial 讀取中";
-
   }
-
 }
 
 
@@ -1538,9 +1349,7 @@ async function disconnectSerial() {
   serialReadLoopActive = false;
 
   if (serialReader) {
-
     try { await serialReader.cancel(); } catch(e){}
-
   }
 
   if (serialPort) {
@@ -1549,12 +1358,9 @@ async function disconnectSerial() {
     catch(e){ console.log(e); }
 
     serialPort = null;
-
   }
 
-  $("serialStatus").textContent =
-    "USB Serial 已中斷";
-
+  $("serialStatus").textContent = "USB Serial 已中斷";
 }
 
 
@@ -1572,13 +1378,10 @@ function updateMicButton() {
   if (!track) {
 
     b.disabled = true;
-
     b.textContent = "麥克風尚未啟動";
-
     $("micInfo").textContent = "麥克風未啟動";
 
     return;
-
   }
 
   b.disabled = false;
@@ -1590,7 +1393,6 @@ function updateMicButton() {
     track.enabled
       ? "麥克風：開啟，正在傳送聲音"
       : "麥克風：已關閉";
-
 }
 
 
@@ -1604,7 +1406,6 @@ function toggleMicrophone() {
   track.enabled = !track.enabled;
 
   updateMicButton();
-
 }
 
 
@@ -1619,17 +1420,12 @@ async function keepScreenOn() {
     wakeLock = await navigator.wakeLock.request('screen');
 
     wakeLock.addEventListener('release',() => {
-
       wakeLock = null;
-
     });
 
   } catch(e) {
-
     console.log('Wake Lock 無法啟動：',e);
-
   }
-
 }
 
 
@@ -1640,9 +1436,7 @@ document.addEventListener('visibilitychange', async () => {
       localStream.getVideoTracks().some(t => t.readyState === 'live')) {
 
     await keepScreenOn();
-
   }
-
 });
 
 
@@ -1651,30 +1445,21 @@ async function stopCamera() {
   disconnectPeerLinks(true);
 
   if (localStream) {
-
     localStream.getTracks().forEach(t => t.stop());
-
     localStream = null;
-
   }
 
   $("localVideo").srcObject = null;
-
   $("cameraInfo").textContent = "鏡頭已停止";
 
   updateMicButton();
 
   if (wakeLock) {
-
     try { await wakeLock.release(); } catch(e){}
-
     wakeLock = null;
-
   }
 
-  $("status").textContent =
-    "手機鏡頭及麥克風已停止";
-
+  $("status").textContent = "手機鏡頭及麥克風已停止";
 }
 
 
@@ -1687,13 +1472,9 @@ async function toggleRemoteAudio() {
   v.muted = !v.muted;
 
   try {
-
     if (!v.muted) await v.play();
-
   } catch(e) {
-
     v.muted = true;
-
   }
 
   $("audioButton").textContent =
@@ -1701,7 +1482,6 @@ async function toggleRemoteAudio() {
 
   $("audioInfo").textContent =
     v.muted ? "聲音已靜音" : "聲音播放中";
-
 }
 
 
@@ -1710,35 +1490,24 @@ function resetRemoteVideo() {
   const v = $("remoteVideo");
 
   v.muted = true;
-
   v.srcObject = null;
 
   $("audioButton").disabled = true;
-
   $("audioButton").textContent = "等待聲音連線";
 
-  $("audioInfo").textContent =
-    "等待手機麥克風聲音...";
-
-  $("videoInfo").textContent =
-    "等待手機影像...";
-
+  $("audioInfo").textContent = "等待手機麥克風聲音...";
+  $("videoInfo").textContent = "等待手機影像...";
 }
 
 
 function startFPSMonitor(video) {
 
   if (!video.requestVideoFrameCallback) {
-
-    $("videoInfo").textContent =
-      "瀏覽器不支援 FPS 監測";
-
+    $("videoInfo").textContent = "瀏覽器不支援 FPS 監測";
     return;
-
   }
 
   let frames = 0;
-
   let last = performance.now();
 
   function frame() {
@@ -1757,23 +1526,17 @@ function startFPSMonitor(video) {
         `解析度：${video.videoWidth} × ${video.videoHeight}／接收 FPS：${fps}`;
 
       frames = 0;
-
       last = now;
-
     }
 
     video.requestVideoFrameCallback(frame);
-
   }
 
   video.requestVideoFrameCallback(frame);
-
 }
 
 
 function toggleFullscreen() {
-
-  // 讓上方狀態列、四筆監控數據與手機影像一起進入全螢幕
 
   const area = $("fullscreenArea");
 
@@ -1784,9 +1547,7 @@ function toggleFullscreen() {
   } else {
 
     document.exitFullscreen();
-
   }
-
 }
 
 </script>
