@@ -1,0 +1,1629 @@
+
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RC Car - Integrated FPV & Control</title>
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{background:#101820;color:#fff;font-family:Arial,sans-serif;text-align:center;margin:0;padding:14px}
+h2{color:#00d5a0}
+h3{margin:8px 0 14px}
+.panel{background:#202d38;padding:15px;margin:12px auto;max-width:900px;border-radius:10px}
+button,input{padding:12px;margin:6px;font-size:16px;border:0;border-radius:6px}
+button{background:#00a987;color:white;cursor:pointer}
+button:disabled{background:#53616b;cursor:not-allowed}
+input{width:90%;max-width:430px;background:#fff;color:#111}
+video{width:100%;max-width:900px;background:#000;border-radius:8px;margin-top:10px}
+.status{color:#00e5a0;font-weight:bold;overflow-wrap:anywhere}
+.small{color:#b8c5ce;font-size:13px}
+.value{font-size:30px;font-weight:bold;margin:8px}
+.raw{background:#111;color:#00ff66;padding:10px;min-height:38px;overflow-wrap:anywhere;text-align:left;border-radius:5px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.metric{background:#15212a;padding:10px;border-radius:8px}
+hr{border:0;border-top:1px solid #52616b;margin:18px 0}
+.danger{background:#a83232}
+.muted{color:#b8c5ce}
+
+.fullscreen-area{
+  width:100%;
+  max-width:900px;
+  margin:10px auto 0;
+  background:#000;
+  border-radius:8px;
+  overflow:hidden;
+}
+.fullscreen-ws-status{
+  grid-column:1 / -1;
+  padding:8px 10px;
+  border-radius:6px;
+  background:#7a2525;
+  color:#fff;
+  font-size:clamp(13px,1.8vw,18px);
+  font-weight:bold;
+  text-align:center;
+  letter-spacing:.3px;
+}
+.fullscreen-ws-status.connected{background:#087a45;color:#fff}
+.fullscreen-ws-status.disconnected{background:#7a2525;color:#fff}
+.fullscreen-monitor{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:6px;
+  padding:8px;
+  background:rgba(0,0,0,.90);
+}
+.fullscreen-metric{
+  min-width:0;
+  padding:7px 4px;
+  background:rgba(35,45,55,.95);
+  border-radius:6px;
+  color:#fff;
+}
+.fullscreen-label{
+  color:#fff;
+  font-size:clamp(10px,1.5vw,14px);
+  line-height:1.25;
+  overflow-wrap:anywhere;
+}
+.fullscreen-value{
+  color:#fff;
+  font-size:clamp(18px,3vw,30px);
+  font-weight:bold;
+  line-height:1.25;
+  margin-top:3px;
+  overflow-wrap:anywhere;
+}
+.fullscreen-unit{color:#fff;font-size:10px}
+.fullscreen-video{width:100%;background:#000;line-height:0}
+.fullscreen-video video{
+  display:block;
+  width:100%;
+  max-width:none;
+  height:auto;
+  margin:0;
+  border-radius:0;
+}
+.fullscreen-area:fullscreen{
+  width:100vw;
+  height:100vh;
+  max-width:none;
+  margin:0;
+  padding:8px;
+  border-radius:0;
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  background:#000;
+}
+.fullscreen-area:fullscreen .fullscreen-monitor{
+  flex:0 0 auto;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  padding:4px;
+}
+.fullscreen-area:fullscreen .fullscreen-metric{padding:5px 3px}
+.fullscreen-area:fullscreen .fullscreen-video{
+  flex:1 1 auto;
+  min-height:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.fullscreen-area:fullscreen .fullscreen-video video{
+  width:100%;
+  height:100%;
+  max-width:none;
+  max-height:100%;
+  object-fit:contain;
+}
+@media (max-width:600px){
+  .fullscreen-monitor{gap:4px;padding:5px}
+  .fullscreen-metric{padding:5px 2px}
+  .fullscreen-label{font-size:10px}
+  .fullscreen-value{font-size:18px}
+}
+</style>
+</head>
+
+<body>
+
+<h2>RC CAR - INTEGRATED FPV & CONTROL</h2>
+
+<div class="panel">
+  <h3>PeerJS 連線狀態</h3>
+  <p id="status" class="status">正在連接 PeerJS 雲端服務...</p>
+  <p class="small">本機 Peer ID（電腦端請提供給手機）</p>
+  <h3 id="myID">等待產生...</h3>
+</div>
+
+<div class="panel">
+  <h3>選擇裝置角色</h3>
+  <button onclick="startReceiver()">電腦：接收影像／發送控制</button>
+  <button onclick="startSender()">手機：發射影像／接收控制</button>
+</div>
+
+<!-- PHONE -->
+<div class="panel" id="senderPanel" style="display:none">
+
+  <h3>手機端：影像、聲音與控制資料</h3>
+
+  <video id="localVideo" autoplay muted playsinline></video>
+  <p id="cameraInfo" class="small">等待開啟鏡頭</p>
+  <p id="micInfo">麥克風尚未啟動</p>
+
+  <button id="micButton" onclick="toggleMicrophone()" disabled>
+    麥克風尚未啟動
+  </button>
+
+  <hr>
+
+  <h3>電腦 Peer ID（只需輸入一次）</h3>
+  <input id="computerPeerID" placeholder="輸入電腦端顯示的 Peer ID" autocomplete="off">
+  <br>
+
+  <button onclick="connectComputer()">連接電腦（影像＋控制）</button>
+  <button class="danger" onclick="disconnectComputer()">中斷電腦連線</button>
+
+  <p id="mediaStatus" class="status">影像連線尚未建立</p>
+  <p id="dataStatus" class="status">控制資料連線尚未建立</p>
+
+  <hr>
+
+  <h3>控制資料接收</h3>
+
+  <div class="grid">
+    <div class="metric">
+      <div class="small">A0／轉向</div>
+      <div class="value" id="rxA0">---</div>
+    </div>
+    <div class="metric">
+      <div class="small">A1／油門</div>
+      <div class="value" id="rxA1">---</div>
+    </div>
+    <div class="metric">
+      <div class="small">接收次數</div>
+      <div class="value" id="receiveCount">0</div>
+    </div>
+  </div>
+
+  <p class="small">收到的原始資料</p>
+  <div class="raw" id="rtcRaw">尚未收到資料</div>
+
+  <hr>
+
+  <h3>RX NodeMCU WebSocket</h3>
+
+  <p id="wsStatus" class="status">尚未連線</p>
+
+  <button onclick="connectWS()">連接 NodeMCU</button>
+  <button onclick="sendTestData()">傳送測試資料 120,85,0</button>
+  <button class="danger" onclick="disconnectWS()">中斷 WebSocket</button>
+
+  <p class="small">WebSocket 緩衝區監控（手機端）</p>
+
+  <div class="grid">
+    <div class="metric">
+      <div class="small">目前緩衝區</div>
+      <div class="value" id="wsBuffer">0</div>
+      <div class="small">Bytes</div>
+    </div>
+    <div class="metric">
+      <div class="small">緩衝區最高值</div>
+      <div class="value" id="wsBufferMax">0</div>
+      <div class="small">Bytes</div>
+    </div>
+  </div>
+
+  <p class="small">WebSocket 傳送紀錄</p>
+  <div class="raw" id="wsRaw">尚未連線</div>
+
+  <hr>
+
+  <button onclick="stopCamera()" class="danger">
+    停止手機鏡頭及麥克風
+  </button>
+
+</div>
+
+
+<!-- PC -->
+<div class="panel" id="receiverPanel" style="display:none">
+
+  <h3>電腦端：接收手機影像與聲音</h3>
+
+  <div id="fullscreenArea" class="fullscreen-area">
+    <div class="fullscreen-monitor">
+
+      <div id="pcWSFullscreenStatus" class="fullscreen-ws-status disconnected">
+        WebSocket 已中斷
+      </div>
+
+      <div class="fullscreen-metric">
+        <div class="fullscreen-label">PeerJS 目前緩衝區</div>
+        <div class="fullscreen-value" id="peerBuffer">---</div>
+        <div class="fullscreen-unit">Bytes</div>
+      </div>
+
+      <div class="fullscreen-metric">
+        <div class="fullscreen-label">PeerJS 緩衝區最高值</div>
+        <div class="fullscreen-value" id="peerBufferMax">0</div>
+        <div class="fullscreen-unit">Bytes</div>
+      </div>
+
+      <div class="fullscreen-metric">
+        <div class="fullscreen-label">WebSocket 目前緩衝區</div>
+        <div class="fullscreen-value" id="pcWSBuffer">---</div>
+        <div class="fullscreen-unit">Bytes</div>
+      </div>
+
+      <div class="fullscreen-metric">
+        <div class="fullscreen-label">WebSocket 緩衝區最高值</div>
+        <div class="fullscreen-value" id="pcWSBufferMax">0</div>
+        <div class="fullscreen-unit">Bytes</div>
+      </div>
+
+    </div>
+
+    <div class="fullscreen-video">
+      <video id="remoteVideo" autoplay playsinline controls></video>
+    </div>
+  </div>
+
+  <p id="videoInfo" class="small">等待手機影像...</p>
+  <p id="audioInfo">等待手機麥克風聲音...</p>
+
+  <button id="audioButton" onclick="toggleRemoteAudio()" disabled>
+    等待聲音連線
+  </button>
+
+  <button onclick="toggleFullscreen()">全螢幕</button>
+
+  <!-- 新增：電腦遠端控制手機 WebSocket -->
+  <button class="danger" onclick="remoteReconnectWS()">安全重新連接 RX NodeMCU（先停止）</button>
+  <button id="resumeControlButton" onclick="remoteResumeControl()" disabled>確認恢復控制（解鎖 RX）</button>
+  <p id="remoteWSCommandStatus" class="small">安全狀態：尚未解鎖；請先建立手機控制通道</p>
+
+  <hr>
+
+  <h3>TX NodeMCU：USB Serial 控制輸入</h3>
+
+  <p id="serialStatus" class="status">尚未連接 TX NodeMCU</p>
+
+  <button onclick="connectSerial()">連接 TX NodeMCU（Web Serial）</button>
+  <button class="danger" onclick="disconnectSerial()">中斷 USB Serial</button>
+
+  <div class="grid">
+    <div class="metric">
+      <div class="small">A0／轉向</div>
+      <div class="value" id="pcA0">---</div>
+    </div>
+    <div class="metric">
+      <div class="small">A1／油門</div>
+      <div class="value" id="pcA1">---</div>
+    </div>
+    <div class="metric">
+      <div class="small">已送出筆數</div>
+      <div class="value" id="sentCount">0</div>
+    </div>
+  </div>
+
+  <p class="small">USB Serial 原始資料</p>
+  <div class="raw" id="serialRaw">尚未收到資料</div>
+
+  <hr>
+
+  <h3>手機控制資料通道</h3>
+
+  <p id="pcDataStatus" class="status">等待手機建立 DataChannel...</p>
+
+  <p class="small">
+    電腦端不需要輸入手機 Peer ID；手機輸入本頁上方的 Peer ID 即可。
+  </p>
+
+  <hr>
+
+  <h3>即時傳輸緩衝區監控</h3>
+  <p class="small">四筆緩衝區數據顯示於影像全螢幕畫面上方</p>
+
+  <p class="small">手機 WebSocket 狀態</p>
+  <p id="pcWSStatus" class="status">等待手機回報...</p>
+
+  <p class="small">監測資料最後更新時間</p>
+  <div class="raw" id="monitorLastUpdate">
+    尚未收到手機監測資料
+  </div>
+
+</div>
+
+
+<script>
+
+// =====================================================
+// 共用 PeerJS
+// =====================================================
+
+const peer = new Peer({debug:1});
+
+let role = null;
+let localStream = null;
+let mediaCall = null;
+let dataConn = null;
+let ws = null;
+
+let receiveCount = 0;
+let sentCount = 0;
+
+let wakeLock = null;
+let serialPort = null;
+let serialReader = null;
+let serialReadLoopActive = false;
+let serialBuffer = "";
+
+const WS_URL = "ws://10.46.190.231:81/";
+//const WS_URL = "ws://rc_car.local:81/";
+
+const $ = id => document.getElementById(id);
+
+let wsBufferMax = 0;
+let wsMonitorTimer = null;
+
+let peerBufferMax = 0;
+let peerMonitorTimer = null;
+
+let phoneMonitorReportTimer = null;
+
+let lastPhoneMonitorTime = 0;
+let pcMonitorWatchdogTimer = null;
+
+// 安全控制狀態
+let pcSafetyLocked = true;
+let phoneControlArmed = false;
+let armRequested = false;
+let armTimeoutTimer = null;
+let phoneAutoReconnectData = false;
+let phoneReconnectTimer = null;
+let targetComputerPeerID = "";
+
+
+// =====================================================
+// PeerJS 事件
+// =====================================================
+
+peer.on("open", id => {
+  $("myID").textContent = id;
+  $("status").textContent = "PeerJS 雲端信令連線成功";
+});
+
+peer.on("error", err => {
+  $("status").textContent = "PeerJS 錯誤：" + err.type;
+  console.error(err);
+});
+
+peer.on("disconnected", () => {
+  $("status").textContent =
+    "PeerJS 信令服務中斷；請確認網路後重新整理頁面";
+});
+
+
+// =====================================================
+// 電腦接收手機 DataConnection
+// =====================================================
+
+peer.on("connection", conn => {
+
+  if (role !== "receiver") {
+    conn.close();
+    return;
+  }
+
+  if (dataConn) {
+    try { dataConn.close(); } catch(e){}
+  }
+
+  dataConn = conn;
+  setPCFullscreenWSStatus(false);
+  lastPhoneMonitorTime = 0;
+
+  $("pcDataStatus").textContent = "手機控制資料通道連線中...";
+
+  conn.on("open", () => {
+    if (dataConn !== conn) return;
+
+    $("pcDataStatus").textContent =
+      "新的 DataChannel 已連線；目前仍保持安全鎖定";
+
+    $("resumeControlButton").disabled = false;
+    if (pcSafetyLocked) {
+      $("remoteWSCommandStatus").textContent =
+        "新控制通道已建立；RX 尚未解鎖，請確認後按「確認恢復控制」";
+    }
+
+    sendSerialLatestNotice();
+    startPeerMonitor(conn);
+  });
+
+  conn.on("data", data => {
+    if (dataConn !== conn) return;
+    handlePCData(data);
+  });
+
+  conn.on("close", () => {
+    if (dataConn === conn) {
+      dataConn = null;
+      stopPeerMonitor();
+
+      $("pcDataStatus").textContent =
+        "手機控制資料通道已中斷";
+
+      $("resumeControlButton").disabled = true;
+      pcSafetyLocked = true;
+      setPCFullscreenWSStatus(false);
+      lastPhoneMonitorTime = 0;
+      $("peerBuffer").textContent = "---";
+      $("pcWSStatus").textContent = "DataChannel 已中斷";
+      $("monitorLastUpdate").textContent = "監測資料連線已中斷";
+    }
+  });
+
+  conn.on("error", err => {
+    $("pcDataStatus").textContent =
+      "DataChannel 錯誤：" + err.message;
+    setPCFullscreenWSStatus(false);
+  });
+
+});
+
+
+// =====================================================
+// 電腦接收手機攝影機／麥克風
+// =====================================================
+
+peer.on("call", call => {
+
+  if (role !== "receiver") {
+    call.close();
+    return;
+  }
+
+  if (mediaCall) mediaCall.close();
+
+  mediaCall = call;
+
+  $("status").textContent =
+    "收到手機影像連線要求，正在接收...";
+
+  call.answer();
+
+  call.on("stream", async stream => {
+
+    const video = $("remoteVideo");
+    video.srcObject = stream;
+    video.muted = true;
+
+    const hasAudio = stream.getAudioTracks().length > 0;
+
+    $("audioInfo").textContent = hasAudio
+      ? "已收到手機麥克風聲音（預設靜音）"
+      : "沒有收到音訊";
+
+    $("audioButton").disabled = !hasAudio;
+
+    $("audioButton").textContent = hasAudio
+      ? "開啟聲音"
+      : "等待聲音連線";
+
+    try {
+      await video.play();
+    } catch(e) {
+      console.log("播放等待使用者操作", e);
+    }
+
+    $("status").textContent = "手機影像與聲音已連線";
+    startFPSMonitor(video);
+  });
+
+  call.on("close", () => {
+    resetRemoteVideo();
+    $("status").textContent = "手機影像連線已中斷";
+  });
+
+  call.on("error", err => {
+    $("status").textContent =
+      "影像連線錯誤：" + err.message;
+  });
+
+});
+
+
+// =====================================================
+// 裝置角色
+// =====================================================
+
+function startReceiver() {
+  role = "receiver";
+  pcSafetyLocked = true;
+  $("resumeControlButton").disabled = true;
+  $("receiverPanel").style.display = "block";
+  $("senderPanel").style.display = "none";
+  $("status").textContent =
+    "電腦接收端已準備；請將上方 Peer ID 輸入手機";
+}
+
+
+async function startSender() {
+
+  role = "sender";
+  $("senderPanel").style.display = "block";
+  $("receiverPanel").style.display = "none";
+
+  if (localStream) {
+    await keepScreenOn();
+    return;
+  }
+
+  try {
+
+    localStream = await navigator.mediaDevices.getUserMedia({
+
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      },
+
+      video: {
+        facingMode: {ideal:"environment"},
+        width: {ideal:1280},
+        height: {ideal:720},
+        frameRate: {ideal:60,max:60}
+      }
+
+    });
+
+    await keepScreenOn();
+
+    $("localVideo").srcObject = localStream;
+    await $("localVideo").play();
+
+    const v = localStream.getVideoTracks()[0].getSettings();
+
+    $("cameraInfo").textContent =
+      `實際解析度：${v.width} × ${v.height}／FPS：${v.frameRate || "未知"}`;
+
+    updateMicButton();
+    $("status").textContent = "手機鏡頭及麥克風已啟動";
+
+  } catch(err) {
+
+    $("status").textContent =
+      "無法啟動鏡頭或麥克風：" + err.message;
+
+    console.error(err);
+
+    if (localStream) {
+      localStream.getTracks().forEach(t => t.stop());
+    }
+
+    localStream = null;
+  }
+}
+
+
+// =====================================================
+// 手機連接電腦
+// =====================================================
+
+async function connectComputer() {
+
+  const target = $("computerPeerID").value.trim();
+
+  if (!target) { alert("請輸入電腦端 Peer ID"); return; }
+  if (!peer.open) { alert("PeerJS 尚未連線"); return; }
+  if (!localStream) { alert("請先啟動手機發射端並開啟鏡頭"); return; }
+
+  targetComputerPeerID = target;
+  phoneAutoReconnectData = true;
+  disconnectPeerLinks(false, false);
+
+  $("mediaStatus").textContent = "正在建立影像／聲音連線...";
+  $("dataStatus").textContent = "正在建立控制資料連線...";
+
+  mediaCall = peer.call(target, localStream);
+  if (!mediaCall) {
+    $("mediaStatus").textContent = "影像連線建立失敗";
+  } else {
+    mediaCall.on("stream", () => {
+      $("mediaStatus").textContent = "影像／聲音連線已建立";
+    });
+    mediaCall.on("close", () => {
+      $("mediaStatus").textContent = "影像連線已中斷";
+    });
+    mediaCall.on("error", e => {
+      $("mediaStatus").textContent = "影像錯誤：" + e.message;
+    });
+  }
+
+  createPhoneDataConnection(target);
+}
+
+
+function createPhoneDataConnection(target) {
+
+  if (!target || !peer.open) return;
+  if (dataConn) {
+    try { dataConn.close(); } catch(e) {}
+    dataConn = null;
+  }
+
+  $("dataStatus").textContent = "正在建立新的控制 DataChannel...";
+  const conn = peer.connect(target, {reliable:true});
+  if (!conn) {
+    $("dataStatus").textContent = "控制資料連線建立失敗";
+    return;
+  }
+
+  dataConn = conn;
+
+  conn.on("open", () => {
+    if (dataConn !== conn) return;
+    phoneControlArmed = false;
+    $("dataStatus").textContent =
+      "新的控制 DataChannel 已連線；RX 仍處於安全鎖定";
+    startPhoneMonitorReport(conn);
+  });
+
+  conn.on("data", receiveControlData);
+
+  conn.on("close", () => {
+    if (dataConn !== conn) return;
+    stopPhoneMonitorReport();
+    dataConn = null;
+    phoneControlArmed = false;
+    closeWSForSafety();
+    $("dataStatus").textContent = "舊 DataChannel 已關閉；RX WebSocket 已要求停止";
+
+    // 遠端安全重新連線時，保留影像通話，只重建控制 DataChannel。
+    if (phoneAutoReconnectData && targetComputerPeerID) {
+      clearTimeout(phoneReconnectTimer);
+      phoneReconnectTimer = setTimeout(() => {
+        if (phoneAutoReconnectData && !dataConn) {
+          createPhoneDataConnection(targetComputerPeerID);
+        }
+      }, 500);
+    }
+  });
+
+  conn.on("error", e => {
+    $("dataStatus").textContent = "DataChannel 錯誤：" + e.message;
+  });
+}
+
+
+function disconnectPeerLinks(update=true, disableAutoReconnect=true) {
+
+  if (disableAutoReconnect) phoneAutoReconnectData = false;
+  clearTimeout(phoneReconnectTimer);
+  stopPhoneMonitorReport();
+  stopPeerMonitor();
+
+  if (mediaCall) {
+    try { mediaCall.close(); } catch(e){}
+    mediaCall = null;
+  }
+
+  if (dataConn) {
+    const old = dataConn;
+    dataConn = null;
+    try { old.close(); } catch(e){}
+  }
+
+  phoneControlArmed = false;
+  closeWSForSafety();
+
+  if (update) {
+    $("mediaStatus").textContent = "影像連線已中斷";
+    $("dataStatus").textContent = "控制資料連線已中斷";
+  }
+}
+
+
+function disconnectComputer() {
+  disconnectPeerLinks(true, true);
+}
+
+
+// =====================================================
+// 手機接收電腦控制資料及遠端指令
+// =====================================================
+
+function receiveControlData(raw) {
+
+  let d = raw;
+  if (typeof d === "string") {
+    try { d = JSON.parse(d); }
+    catch(e) {
+      const parsed = parseControlLine(d);
+      if (!parsed) { $("rtcRaw").textContent = "格式錯誤：" + raw; return; }
+      d = parsed;
+    }
+  }
+
+  // 只有電腦端使用者明確按下恢復控制，才要求 RX 解鎖。
+  if (d && d.type === "command" && d.command === "resume_ws") {
+    requestRXArm();
+    return;
+  }
+
+  if (!d || !Number.isFinite(Number(d.a0)) || !Number.isFinite(Number(d.a1))) return;
+
+  const a0 = Math.round(Number(d.a0));
+  const a1 = Math.round(Number(d.a1));
+  $("rxA0").textContent = a0;
+  $("rxA1").textContent = a1;
+  $("rtcRaw").textContent = typeof raw === "string" ? raw : JSON.stringify(raw);
+  receiveCount++;
+  $("receiveCount").textContent = receiveCount;
+
+  // 解鎖確認前，絕不把控制資料送到 RX NodeMCU。
+  if (phoneControlArmed) forwardToNodeMCU(a0,a1);
+}
+
+
+function parseControlLine(line) {
+
+  const s = String(line).trim();
+
+  let m = s.match(
+    /A0\s*[=:]\s*(-?\d+)\s*[,;\s]+A1\s*[=:]\s*(-?\d+)/i
+  );
+
+  if (m) {
+    return {
+      a0:Number(m[1]),
+      a1:Number(m[2])
+    };
+  }
+
+  m = s.match(
+    /^\s*(-?\d+)\s*,\s*(-?\d+)(?:\s*,\s*(-?\d+))?\s*$/
+  );
+
+  if (m) {
+    return {
+      a0:Number(m[1]),
+      a1:Number(m[2])
+    };
+  }
+
+  return null;
+}
+
+
+// =====================================================
+// 手機 WebSocket 緩衝區監控
+// =====================================================
+
+function startWSMonitor() {
+
+  clearInterval(wsMonitorTimer);
+
+  wsBufferMax = 0;
+  $("wsBuffer").textContent = "0";
+  $("wsBufferMax").textContent = "0";
+
+  wsMonitorTimer = setInterval(() => {
+
+    if (ws && ws.readyState === WebSocket.OPEN) {
+
+      const size = ws.bufferedAmount;
+      $("wsBuffer").textContent = size;
+
+      if (size > wsBufferMax) {
+        wsBufferMax = size;
+        $("wsBufferMax").textContent = wsBufferMax;
+      }
+
+      console.log("WebSocket Buffer:", size, "Bytes");
+    }
+
+  }, 100);
+}
+
+
+// =====================================================
+// 手機 WebSocket
+// =====================================================
+
+function connectWS() {
+
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  $("wsStatus").textContent = "正在連接 " + WS_URL + "（安全鎖定中）";
+
+  try {
+    const thisWS = new WebSocket(WS_URL);
+    ws = thisWS;
+
+    thisWS.onopen = () => {
+      if (ws !== thisWS) return;
+      phoneControlArmed = false;
+      $("wsStatus").textContent = "WebSocket 已連線；RX 仍保持安全鎖定";
+      $("wsRaw").textContent = "連線成功，等待電腦端確認解鎖：" + WS_URL;
+      startWSMonitor();
+      sendPhoneMonitorReport();
+      if (armRequested) sendRXArmCommand();
+    };
+
+    thisWS.onmessage = e => {
+      if (ws !== thisWS) return;
+      const message = String(e.data).trim();
+      $("wsRaw").textContent = "RX：" + message;
+
+      if (message === "ARMED") {
+        clearTimeout(armTimeoutTimer);
+        phoneControlArmed = true;
+        armRequested = false;
+        $("wsStatus").textContent = "RX 已確認解鎖，可以恢復控制";
+        if (dataConn && dataConn.open) {
+          dataConn.send({type:"safety", state:"ARMED"});
+        }
+        sendPhoneMonitorReport();
+      } else if (message === "LOCKED") {
+        clearTimeout(armTimeoutTimer);
+        phoneControlArmed = false;
+        armRequested = false;
+        $("wsStatus").textContent = "RX 安全鎖定中；必須重新確認恢復控制";
+        if (dataConn && dataConn.open) {
+          dataConn.send({type:"safety", state:"LOCKED"});
+        }
+      }
+    };
+
+    thisWS.onerror = e => {
+      if (ws !== thisWS) return;
+      phoneControlArmed = false;
+      $("wsStatus").textContent = "WebSocket 發生錯誤；請檢查 RX IP、Wi-Fi 與瀏覽器安全限制";
+      console.error(e);
+    };
+
+    thisWS.onclose = () => {
+      if (ws !== thisWS) return;
+      clearInterval(wsMonitorTimer);
+      wsMonitorTimer = null;
+      phoneControlArmed = false;
+      $("wsBuffer").textContent = "0";
+      $("wsStatus").textContent = "WebSocket 已中斷（控制鎖定）";
+      if (dataConn && dataConn.open) {
+        try { dataConn.send({type:"safety", state:"LOCKED"}); } catch(e) {}
+      }
+      sendPhoneMonitorReport();
+    };
+
+  } catch(e) {
+    phoneControlArmed = false;
+    $("wsStatus").textContent = "WebSocket 建立失敗：" + e.message;
+  }
+}
+
+
+function closeWSForSafety() {
+  clearTimeout(armTimeoutTimer);
+  armRequested = false;
+  phoneControlArmed = false;
+  clearInterval(wsMonitorTimer);
+  wsMonitorTimer = null;
+
+  const oldWS = ws;
+  ws = null;
+  if (oldWS) {
+    oldWS.onopen = null;
+    oldWS.onmessage = null;
+    oldWS.onerror = null;
+    oldWS.onclose = null;
+    try { oldWS.close(); } catch(e) {}
+  }
+  $("wsBuffer").textContent = "0";
+  $("wsStatus").textContent = "安全停止：WebSocket 已關閉";
+  sendPhoneMonitorReport();
+}
+
+
+function requestRXArm() {
+  if (!dataConn || !dataConn.open) return;
+  armRequested = true;
+  phoneControlArmed = false;
+  $("wsStatus").textContent = "收到恢復控制要求，準備向 RX 請求解鎖...";
+
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    connectWS();
+  } else {
+    sendRXArmCommand();
+  }
+}
+
+
+function sendRXArmCommand() {
+  if (!armRequested || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+  try {
+    ws.send("ARM");
+    $("wsStatus").textContent = "已送出 ARM，等待 RX NodeMCU 確認...";
+    clearTimeout(armTimeoutTimer);
+    armTimeoutTimer = setTimeout(() => {
+      if (!phoneControlArmed) {
+        armRequested = false;
+        phoneControlArmed = false;
+        $("wsStatus").textContent = "解鎖逾時：未收到 RX 的 ARMED 確認，仍保持停止";
+        if (dataConn && dataConn.open) dataConn.send({type:"safety",state:"ARM_FAILED"});
+      }
+    }, 2500);
+  } catch(e) {
+    phoneControlArmed = false;
+    $("wsStatus").textContent = "ARM 指令傳送失敗：" + e.message;
+  }
+}
+
+
+function remoteReconnectWS() {
+  // 先在電腦端鎖住 Serial 轉送，再關閉舊 DataChannel。
+  pcSafetyLocked = true;
+  serialBuffer = "";
+  $("resumeControlButton").disabled = true;
+  $("remoteWSCommandStatus").textContent =
+    "安全重新連線中：控制資料已暫停，正在關閉舊 DataChannel...";
+  $("pcDataStatus").textContent = "安全鎖定中；等待手機關閉舊 WebSocket 並建立新通道";
+
+  setPCFullscreenWSStatus(false);
+  lastPhoneMonitorTime = 0;
+  $("pcWSStatus").textContent = "安全重新連線中";
+
+  if (!dataConn) {
+    $("remoteWSCommandStatus").textContent =
+      "已鎖定控制，但目前沒有 DataChannel；請由手機重新按「連接電腦」";
+    return;
+  }
+
+  const oldConn = dataConn;
+  dataConn = null;
+  stopPeerMonitor();
+  try { oldConn.close(); } catch(e) {}
+}
+
+
+function remoteResumeControl() {
+  if (!pcSafetyLocked) return;
+  if (!dataConn || !dataConn.open) {
+    $("remoteWSCommandStatus").textContent = "無法恢復：新的 DataChannel 尚未連線";
+    return;
+  }
+
+  $("resumeControlButton").disabled = true;
+  $("remoteWSCommandStatus").textContent =
+    "已送出解鎖要求；等待 RX NodeMCU 回覆 ARMED，確認前不會恢復 Serial 轉送";
+  try {
+    dataConn.send({type:"command", command:"resume_ws"});
+  } catch(e) {
+    $("resumeControlButton").disabled = false;
+    $("remoteWSCommandStatus").textContent = "解鎖要求傳送失敗：" + e.message;
+  }
+}
+
+
+function forwardToNodeMCU(a0,a1) {
+  if (!phoneControlArmed) {
+    $("wsRaw").textContent = "安全鎖定中：控制資料未送出";
+    return;
+  }
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    $("wsRaw").textContent = "未送出：WebSocket 尚未連線";
+    return;
+  }
+  const payload = `${a0},${a1},0`;
+  ws.send(payload);
+  $("wsRaw").textContent = "已送出：" + payload;
+}
+
+
+function sendTestData() {
+  if (!phoneControlArmed) {
+    alert("RX 仍處於安全鎖定。請先在電腦端按下「確認恢復控制」並等待解鎖成功。");
+    return;
+  }
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    alert("請先連接 NodeMCU WebSocket");
+    return;
+  }
+  ws.send("120,85,0");
+  $("wsRaw").textContent = "已送出測試資料：120,85,0";
+}
+
+
+function disconnectWS() {
+  closeWSForSafety();
+  $("wsStatus").textContent = "已手動中斷 WebSocket（控制鎖定）";
+  sendPhoneMonitorReport();
+}
+
+
+// =====================================================
+// 手機回傳 WebSocket 監測資料給電腦
+// =====================================================
+
+function sendPhoneMonitorReport() {
+
+  if (!dataConn || !dataConn.open) return;
+
+  const isWSOpen =
+    ws && ws.readyState === WebSocket.OPEN;
+
+  const report = {
+
+    type: "monitor",
+
+    wsState: !ws
+      ? "DISCONNECTED"
+      : ws.readyState === WebSocket.OPEN
+        ? "OPEN"
+        : ws.readyState === WebSocket.CONNECTING
+          ? "CONNECTING"
+          : ws.readyState === WebSocket.CLOSING
+            ? "CLOSING"
+            : "CLOSED",
+
+    wsBuffer: isWSOpen
+      ? ws.bufferedAmount
+      : null,
+
+    wsBufferMax: wsBufferMax,
+    rxArmed: phoneControlArmed,
+
+    phoneTime: Date.now()
+  };
+
+  try {
+    dataConn.send(report);
+  } catch(e) {
+    console.log("手機監測資料回傳失敗：", e);
+  }
+}
+
+
+function startPhoneMonitorReport(conn) {
+
+  clearInterval(phoneMonitorReportTimer);
+
+  phoneMonitorReportTimer = setInterval(() => {
+
+    if (dataConn !== conn || !conn.open) return;
+
+    sendPhoneMonitorReport();
+
+  }, 500);
+
+  sendPhoneMonitorReport();
+}
+
+
+function stopPhoneMonitorReport() {
+  clearInterval(phoneMonitorReportTimer);
+  phoneMonitorReportTimer = null;
+}
+
+
+// =====================================================
+// 電腦端全螢幕 WebSocket 狀態顯示
+// =====================================================
+
+function setPCFullscreenWSStatus(isConnected) {
+
+  const el = $("pcWSFullscreenStatus");
+  if (!el) return;
+
+  if (isConnected) {
+    el.textContent = "WebSocket 已連線至 RX NodeMCU";
+    el.classList.remove("disconnected");
+    el.classList.add("connected");
+  } else {
+    el.textContent = "WebSocket 已中斷";
+    el.classList.remove("connected");
+    el.classList.add("disconnected");
+  }
+}
+
+
+// 手機每 500ms 回報一次；超過 2.5 秒沒有收到回報，
+// 電腦端就不再把舊的「已連線」當成即時狀態。
+if (pcMonitorWatchdogTimer) clearInterval(pcMonitorWatchdogTimer);
+
+pcMonitorWatchdogTimer = setInterval(() => {
+
+  if (!lastPhoneMonitorTime ||
+      Date.now() - lastPhoneMonitorTime > 2500) {
+
+    setPCFullscreenWSStatus(false);
+  }
+
+}, 500);
+
+
+// =====================================================
+// 電腦接收手機監測資料
+// =====================================================
+
+function handlePCData(data) {
+
+  let d = data;
+
+  if (typeof d === "string") {
+
+    try {
+      d = JSON.parse(d);
+    } catch(e) {
+      console.log("收到手機訊息：", data);
+      return;
+    }
+  }
+
+  if (!d) return;
+
+  if (d.type === "safety") {
+    if (d.state === "ARMED") {
+      pcSafetyLocked = false;
+      $("resumeControlButton").disabled = true;
+      $("remoteWSCommandStatus").textContent =
+        "RX NodeMCU 已回覆 ARMED；控制已恢復";
+      $("pcDataStatus").textContent = "控制通道正常；RX 已解鎖";
+    } else {
+      pcSafetyLocked = true;
+      $("resumeControlButton").disabled = false;
+      $("remoteWSCommandStatus").textContent =
+        "RX 尚未解鎖（" + d.state + "）；保持停止";
+    }
+    return;
+  }
+
+  if (d.type !== "monitor") {
+    console.log("手機端回傳訊息：", data);
+    return;
+  }
+
+  $("pcWSBuffer").textContent =
+    d.wsBuffer === null ? "---" : d.wsBuffer;
+
+  $("pcWSBufferMax").textContent =
+    Number.isFinite(Number(d.wsBufferMax))
+      ? d.wsBufferMax
+      : "---";
+
+  const wsIsOpen = d.wsState === "OPEN";
+
+  setPCFullscreenWSStatus(wsIsOpen);
+
+  const stateText = {
+    OPEN: "WebSocket 已連線至 RX NodeMCU",
+    CONNECTING: "WebSocket 已中斷",
+    CLOSING: "WebSocket 已中斷",
+    CLOSED: "WebSocket 已中斷",
+    DISCONNECTED: "WebSocket 已中斷"
+  };
+
+  $("pcWSStatus").textContent =
+    stateText[d.wsState] || "WebSocket 已中斷";
+
+  if (d.wsState === "OPEN") {
+
+    if (pcSafetyLocked) {
+      $("remoteWSCommandStatus").textContent =
+        "WebSocket 已連線，但 RX 尚未解鎖；請由電腦端確認恢復控制";
+    }
+
+  } else if (
+    d.wsState === "CLOSED" ||
+    d.wsState === "DISCONNECTED"
+  ) {
+
+    if ($("remoteWSCommandStatus").textContent.includes("等待手機連接")) {
+
+      $("remoteWSCommandStatus").textContent =
+        "手機已收到指令，但 WebSocket 尚未連線成功";
+    }
+  }
+
+  lastPhoneMonitorTime = Date.now();
+
+  const now = new Date();
+
+  $("monitorLastUpdate").textContent =
+    "最後收到時間：" + now.toLocaleTimeString();
+}
+
+
+// =====================================================
+// 電腦端 PeerJS DataChannel 緩衝區監控
+// =====================================================
+
+function startPeerMonitor(conn) {
+
+  clearInterval(peerMonitorTimer);
+
+  peerBufferMax = 0;
+
+  $("peerBuffer").textContent = "0";
+  $("peerBufferMax").textContent = "0";
+
+  peerMonitorTimer = setInterval(() => {
+
+    if (dataConn !== conn || !conn.open) return;
+
+    const channel = conn.dataChannel;
+
+    if (!channel ||
+        typeof channel.bufferedAmount !== "number") {
+
+      $("peerBuffer").textContent = "---";
+      return;
+    }
+
+    const size = channel.bufferedAmount;
+
+    $("peerBuffer").textContent = size;
+
+    if (size > peerBufferMax) {
+      peerBufferMax = size;
+      $("peerBufferMax").textContent = peerBufferMax;
+    }
+
+    console.log("PeerJS Buffer:", size, "Bytes");
+
+  }, 100);
+}
+
+
+function stopPeerMonitor() {
+  clearInterval(peerMonitorTimer);
+  peerMonitorTimer = null;
+}
+
+
+// =====================================================
+// 電腦 Web Serial：讀取 TX NodeMCU
+// =====================================================
+
+async function connectSerial() {
+
+  if (!('serial' in navigator)) {
+
+    $("serialStatus").textContent =
+      "此瀏覽器不支援 Web Serial；請使用桌面版 Chrome／Edge 並以 HTTPS 或 localhost 開啟";
+
+    return;
+  }
+
+  try {
+
+    serialPort = await navigator.serial.requestPort();
+
+    await serialPort.open({baudRate:9600});
+
+    $("serialStatus").textContent =
+      "TX NodeMCU USB Serial 已開啟（9600 baud）";
+
+    serialReadLoopActive = true;
+
+    const decoder = new TextDecoder();
+
+    while (serialPort &&
+           serialPort.readable &&
+           serialReadLoopActive) {
+
+      serialReader = serialPort.readable.getReader();
+
+      try {
+
+        while (serialReadLoopActive) {
+
+          const {value,done} = await serialReader.read();
+
+          if (done) break;
+
+          if (value) {
+
+            serialBuffer += decoder.decode(
+              value,
+              {stream:true}
+            );
+
+            let idx;
+
+            while ((idx=serialBuffer.indexOf('\n')) >= 0) {
+
+              const line = serialBuffer
+                .slice(0,idx)
+                .replace(/\r/g,'')
+                .trim();
+
+              serialBuffer = serialBuffer.slice(idx+1);
+
+              if (line) processSerialLine(line);
+            }
+
+            if (serialBuffer.length > 500) {
+              serialBuffer = serialBuffer.slice(-200);
+            }
+          }
+        }
+
+      } catch(err) {
+
+        if (serialReadLoopActive) throw err;
+
+      } finally {
+
+        try { serialReader.releaseLock(); } catch(e){}
+        serialReader = null;
+      }
+
+      break;
+    }
+
+  } catch(err) {
+
+    $("serialStatus").textContent =
+      "USB Serial 錯誤／未連接：" + err.message;
+
+    console.error(err);
+  }
+}
+
+
+function processSerialLine(line) {
+
+  $("serialRaw").textContent = line;
+
+  const v = parseControlLine(line);
+
+  if (!v) return;
+
+  $("pcA0").textContent = v.a0;
+  $("pcA1").textContent = v.a1;
+
+  if (!pcSafetyLocked && dataConn && dataConn.open) {
+
+    dataConn.send({
+      a0:v.a0,
+      a1:v.a1
+    });
+
+    sentCount++;
+    $("sentCount").textContent = sentCount;
+
+  } else {
+
+    $("pcDataStatus").textContent = pcSafetyLocked
+      ? "安全鎖定中：USB 有讀取資料，但不轉送至手機"
+      : "USB 已讀取，但手機 DataChannel 尚未連線；控制資料未送出";
+  }
+}
+
+
+function sendSerialLatestNotice() {
+
+  if (serialPort) {
+    $("pcDataStatus").textContent =
+      "DataChannel 已連線；USB Serial 讀取中";
+  }
+}
+
+
+async function disconnectSerial() {
+
+  serialReadLoopActive = false;
+
+  if (serialReader) {
+    try { await serialReader.cancel(); } catch(e){}
+  }
+
+  if (serialPort) {
+
+    try { await serialPort.close(); }
+    catch(e){ console.log(e); }
+
+    serialPort = null;
+  }
+
+  $("serialStatus").textContent = "USB Serial 已中斷";
+}
+
+
+// =====================================================
+// 音訊、FPS、螢幕喚醒與其他介面
+// =====================================================
+
+function updateMicButton() {
+
+  const track =
+    localStream && localStream.getAudioTracks()[0];
+
+  const b = $("micButton");
+
+  if (!track) {
+
+    b.disabled = true;
+    b.textContent = "麥克風尚未啟動";
+    $("micInfo").textContent = "麥克風未啟動";
+
+    return;
+  }
+
+  b.disabled = false;
+
+  b.textContent =
+    track.enabled ? "關閉麥克風" : "開啟麥克風";
+
+  $("micInfo").textContent =
+    track.enabled
+      ? "麥克風：開啟，正在傳送聲音"
+      : "麥克風：已關閉";
+}
+
+
+function toggleMicrophone() {
+
+  const track =
+    localStream && localStream.getAudioTracks()[0];
+
+  if (!track) return;
+
+  track.enabled = !track.enabled;
+
+  updateMicButton();
+}
+
+
+async function keepScreenOn() {
+
+  try {
+
+    if (!('wakeLock' in navigator)) return;
+
+    if (wakeLock && !wakeLock.released) return;
+
+    wakeLock = await navigator.wakeLock.request('screen');
+
+    wakeLock.addEventListener('release',() => {
+      wakeLock = null;
+    });
+
+  } catch(e) {
+    console.log('Wake Lock 無法啟動：',e);
+  }
+}
+
+
+document.addEventListener('visibilitychange', async () => {
+
+  if (document.visibilityState === 'visible' &&
+      localStream &&
+      localStream.getVideoTracks().some(t => t.readyState === 'live')) {
+
+    await keepScreenOn();
+  }
+});
+
+
+async function stopCamera() {
+
+  disconnectPeerLinks(true);
+
+  if (localStream) {
+    localStream.getTracks().forEach(t => t.stop());
+    localStream = null;
+  }
+
+  $("localVideo").srcObject = null;
+  $("cameraInfo").textContent = "鏡頭已停止";
+
+  updateMicButton();
+
+  if (wakeLock) {
+    try { await wakeLock.release(); } catch(e){}
+    wakeLock = null;
+  }
+
+  $("status").textContent = "手機鏡頭及麥克風已停止";
+}
+
+
+async function toggleRemoteAudio() {
+
+  const v = $("remoteVideo");
+
+  if (!v.srcObject) return;
+
+  v.muted = !v.muted;
+
+  try {
+    if (!v.muted) await v.play();
+  } catch(e) {
+    v.muted = true;
+  }
+
+  $("audioButton").textContent =
+    v.muted ? "開啟聲音" : "靜音";
+
+  $("audioInfo").textContent =
+    v.muted ? "聲音已靜音" : "聲音播放中";
+}
+
+
+function resetRemoteVideo() {
+
+  const v = $("remoteVideo");
+
+  v.muted = true;
+  v.srcObject = null;
+
+  $("audioButton").disabled = true;
+  $("audioButton").textContent = "等待聲音連線";
+
+  $("audioInfo").textContent = "等待手機麥克風聲音...";
+  $("videoInfo").textContent = "等待手機影像...";
+}
+
+
+function startFPSMonitor(video) {
+
+  if (!video.requestVideoFrameCallback) {
+    $("videoInfo").textContent = "瀏覽器不支援 FPS 監測";
+    return;
+  }
+
+  let frames = 0;
+  let last = performance.now();
+
+  function frame() {
+
+    frames++;
+
+    const now = performance.now();
+
+    if (now-last >= 1000) {
+
+      const fps = Math.round(
+        frames*1000/(now-last)
+      );
+
+      $("videoInfo").textContent =
+        `解析度：${video.videoWidth} × ${video.videoHeight}／接收 FPS：${fps}`;
+
+      frames = 0;
+      last = now;
+    }
+
+    video.requestVideoFrameCallback(frame);
+  }
+
+  video.requestVideoFrameCallback(frame);
+}
+
+
+function toggleFullscreen() {
+
+  const area = $("fullscreenArea");
+
+  if (!document.fullscreenElement) {
+
+    if (area.requestFullscreen) area.requestFullscreen();
+
+  } else {
+
+    document.exitFullscreen();
+  }
+}
+
+</script>
+</body>
+</html>
