@@ -397,6 +397,13 @@ function createPhoneDataConnection(target) {
     lockPhoneControl('新控制通道建立；等待 RX 重新確認 LOCKED');
     $('dataStatus').textContent = '控制 DataChannel 已連線；等待 RX LOCKED 確認';
     try { conn.send({type:'usb', ready:false}); } catch (_) {}
+    // DataChannel 重建時，Flutter 可能早已完成 USB／RX LOCKED 確認。
+    // 要求 Flutter 將目前真實狀態重新同步；多次詢問只更新狀態，不會解鎖。
+    [300, 900, 1800].forEach(delay => {
+      setTimeout(() => {
+        if (dataConn === conn && conn.open) sendFlutterCommand('STATUS');
+      }, delay);
+    });
   });
   conn.on('data', receiveControlData);
   conn.on('close', () => {
