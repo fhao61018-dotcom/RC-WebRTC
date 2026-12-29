@@ -25,6 +25,11 @@ video{width:100%;max-width:900px;background:#000;border-radius:8px;margin-top:10
 .metric{background:#15212a;padding:10px;border-radius:8px}
 hr{border:0;border-top:1px solid #52616b;margin:18px 0}
 .danger{background:#a83232}
+.safety-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px auto;max-width:560px}
+.safety-actions button{width:100%;min-height:52px;font-weight:bold}
+.arm-button{background:#087a45}
+.lock-button{background:#b3261e}
+@media(max-width:520px){.safety-actions{grid-template-columns:1fr}}
 .fullscreen-area{width:100%;max-width:900px;margin:10px auto 0;background:#000;border-radius:8px;overflow:hidden}
 .fullscreen-safety{grid-column:1/-1;padding:8px 10px;border-radius:6px;background:#7a2525;color:#fff;font-size:clamp(13px,1.8vw,18px);font-weight:bold;text-align:center;white-space:pre-line;line-height:1.45}
 .fullscreen-safety.connected{background:#087a45}
@@ -104,9 +109,15 @@ hr{border:0;border-top:1px solid #52616b;margin:18px 0}
   <p id="audioInfo">目前尚未收到音訊</p>
   <button onclick="toggleFullscreen()">全螢幕</button>
   <hr>
-  <button class="danger" onclick="remoteReconnectControl()">安全重建控制通道（先停止）</button>
-  <button id="resumeControlButton" onclick="remoteResumeControl()" disabled>確認恢復控制（解鎖 RX）</button>
+  <h3>小貨車安全控制</h3>
+  <div class="safety-actions">
+    <button id="resumeControlButton" class="arm-button" onclick="remoteResumeControl()" disabled>ARM 安全解鎖</button>
+    <button id="lockControlButton" class="lock-button" onclick="remoteLockControl()">LOCK 緊急鎖定</button>
+  </div>
   <p id="remoteSafetyStatus" class="small">安全狀態：LOCKED；請先建立手機控制通道</p>
+  <p id="armReadinessStatus" class="small">ARM 條件：等待 TX 控制器中立資料</p>
+  <hr>
+  <button class="danger" onclick="remoteReconnectControl()">安全重建控制通道（先停止）</button>
   <hr>
   <h3>TX NodeMCU：USB Serial 控制輸入</h3>
   <p id="serialStatus" class="status">尚未連接 TX NodeMCU</p>
@@ -142,6 +153,15 @@ let receiveCount = 0;
 let sentCount = 0;
 let phoneControlArmed = false;
 let pcSafetyLocked = true;
+let pcArmPending = false;
+let pcArmAckTimer = null;
+let lastControlInputAt = 0;
+let latestControlA0 = 512;
+let latestControlA1 = 560;
+const CONTROL_INPUT_MAX_AGE_MS = 500;
+const STEERING_NEUTRAL = 512;
+const THROTTLE_NEUTRAL = 560;
+const NEUTRAL_TOLERANCE = 30;
 let peerBufferMax = 0;
 let peerMonitorTimer = null;
 let serialPort = null;
@@ -225,8 +245,8 @@ peer.on('connection', conn => {
     if (dataConn !== conn) return;
     pcSafetyLocked = true;
     $('pcDataStatus').textContent = 'DataChannel 已連線；目前仍保持 LOCKED';
-    $('resumeControlButton').disabled = false;
-    $('remoteSafetyStatus').textContent = '新控制通道已建立；請確認後按「確認恢復控制」';
+    $('remoteSafetyStatus').textContent = '新控制通道已建立；請確認方向與油門中立後按 ARM';
+    refreshArmButton();
     startPeerMonitor(conn);
   });
   conn.on('data', data => {
@@ -238,7 +258,7 @@ peer.on('connection', conn => {
     stopPeerMonitor();
     lockPCControl('手機控制通道中斷');
     $('pcDataStatus').textContent = '手機控制資料通道已中斷';
-    $('resumeControlButton').disabled = true;
+    refreshArmButton();
     $('peerBuffer').textContent = '---';
   });
   conn.on('error', error => {
@@ -272,6 +292,7 @@ function startReceiver() {
   lockPCControl('電腦接收端啟動');
   $('receiverPanel').style.display = 'block';
   $('senderPanel').style.display = 'none';
+  refreshArmButton();
   $('status').textContent = '電腦接收端已準備；請將上方 Peer ID 輸入手機';
 }
 
@@ -426,15 +447,49 @@ function receiveControlData(data) {
   if (phoneControlArmed) sendFlutterControl(steering, throttle);
 }
 
-function lockPCControl(reason) {
+function refreshArmButton() {
+  const button = $('resumeControlButton');
+  if (!button) return;
+  const channelReady = !!(dataConn && dataConn.open);
+  const serialReady = !!serialPort;
+  const inputFresh = lastControlInputAt > 0 &&
+    (Date.now() - lastControlInputAt) <= CONTROL_INPUT_MAX_AGE_MS;
+  const inputNeutral =
+    Math.abs(latestControlA0 - STEERING_NEUTRAL) <= NEUTRAL_TOLERANCE &&
+    Math.abs(latestControlA1 - THROTTLE_NEUTRAL) <= NEUTRAL_TOLERANCE;
+  button.disabled = !pcSafetyLocked || pcArmPending || !channelReady ||
+    !serialReady || !inputFresh || !inputNeutral;
+
+  if (!channelReady) {
+    $('armReadinessStatus').textContent = 'ARM 條件：手機控制 DataChannel 尚未連線';
+  } else if (!serialReady) {
+    $('armReadinessStatus').textContent = 'ARM 條件：電腦 TX NodeMCU 尚未連線';
+  } else if (!inputFresh) {
+    $('armReadinessStatus').textContent = 'ARM 條件：尚未收到最新控制器資料（需在 500ms 內更新）';
+  } else if (!inputNeutral) {
+    $('armReadinessStatus').textContent =
+      `ARM 條件：請將方向與油門回中立（目前 A0=${latestControlA0}、A1=${latestControlA1}）`;
+  } else if (pcArmPending) {
+    $('armReadinessStatus').textContent = 'ARM 條件：已送出解鎖要求，等待 RX NodeMCU 確認';
+  } else if (!pcSafetyLocked) {
+    $('armReadinessStatus').textContent = 'ARM 條件：目前已解鎖';
+  } else {
+    $('armReadinessStatus').textContent = 'ARM 條件：已就緒，方向與油門均在中立位置';
+  }
+}
+
+function lockPCControl(reason, notifyPhone=true) {
   pcSafetyLocked = true;
-  $('resumeControlButton').disabled = !dataConn || !dataConn.open;
+  pcArmPending = false;
+  clearTimeout(pcArmAckTimer);
+  pcArmAckTimer = null;
   $('remoteSafetyStatus').textContent = '安全鎖定中' + (reason ? '：' + reason : '');
   $('pcSafetyFullscreenStatus').textContent = '控制安全鎖定中';
   $('pcSafetyFullscreenStatus').classList.remove('connected');
-  if (dataConn && dataConn.open) {
+  if (notifyPhone && dataConn && dataConn.open) {
     try { dataConn.send({type:'command', command:'LOCK'}); } catch (_) {}
   }
+  refreshArmButton();
 }
 
 function handlePCData(data) {
@@ -446,14 +501,28 @@ function handlePCData(data) {
 
   if (message.type === 'safety') {
     if (message.state === 'ARMED') {
+      if (!pcArmPending) {
+        lockPCControl('收到非預期 ARMED；已要求 RX 重新鎖定', true);
+        return;
+      }
+      clearTimeout(pcArmAckTimer);
+      pcArmAckTimer = null;
+      pcArmPending = false;
       pcSafetyLocked = false;
-      $('resumeControlButton').disabled = true;
       $('remoteSafetyStatus').textContent = 'RX NodeMCU 已回覆 ARMED；控制已恢復';
       $('pcSafetyFullscreenStatus').textContent = 'RX NodeMCU 已確認 ARMED';
       $('pcSafetyFullscreenStatus').classList.add('connected');
       $('pcDataStatus').textContent = '控制通道正常；RX 已解鎖';
-    } else {
-      lockPCControl('手機 USB 回報 ' + (message.state || 'LOCKED'));
+      refreshArmButton();
+    } else if (message.state === 'LOCKED') {
+      // 手機回報 LOCKED 只更新電腦狀態，不再回送 LOCK，避免雙向回報形成循環。
+      if (pcArmPending) {
+        $('remoteSafetyStatus').textContent = '安全仍保持 LOCKED；等待 RX NodeMCU 回覆 ARMED...';
+        $('pcSafetyFullscreenStatus').textContent = '等待 RX NodeMCU 確認解鎖';
+        refreshArmButton();
+      } else {
+        lockPCControl('手機 USB 回報 LOCKED', false);
+      }
     }
     return;
   }
@@ -462,34 +531,65 @@ function handlePCData(data) {
 
 function remoteReconnectControl() {
   lockPCControl('安全重建控制通道');
-  $('resumeControlButton').disabled = true;
   $('pcDataStatus').textContent = '已要求停止；正在關閉舊 DataChannel';
   if (!dataConn) {
     $('remoteSafetyStatus').textContent = '已鎖定；目前沒有 DataChannel，請由手機重新連接電腦';
+    refreshArmButton();
     return;
   }
   const old = dataConn;
   dataConn = null;
   stopPeerMonitor();
   try { old.close(); } catch (_) {}
+  refreshArmButton();
+}
+
+function remoteLockControl() {
+  lockPCControl('電腦端按下 LOCK 緊急鎖定', true);
+  $('pcDataStatus').textContent = dataConn && dataConn.open
+    ? '已送出 LOCK；等待手機 USB／RX 確認'
+    : '目前 DataChannel 未連線；手機端斷線保護與 RX 500ms 逾時保護仍會介入';
 }
 
 function remoteResumeControl() {
-  if (!pcSafetyLocked) return;
+  if (!pcSafetyLocked || pcArmPending) return;
   if (!dataConn || !dataConn.open) {
     $('remoteSafetyStatus').textContent = '無法解鎖：手機 DataChannel 尚未連線';
+    refreshArmButton();
     return;
   }
   if (!serialPort) {
     $('remoteSafetyStatus').textContent = '無法解鎖：電腦 TX NodeMCU 尚未連接';
+    refreshArmButton();
     return;
   }
-  $('resumeControlButton').disabled = true;
+  const inputFresh = lastControlInputAt > 0 &&
+    (Date.now() - lastControlInputAt) <= CONTROL_INPUT_MAX_AGE_MS;
+  const inputNeutral =
+    Math.abs(latestControlA0 - STEERING_NEUTRAL) <= NEUTRAL_TOLERANCE &&
+    Math.abs(latestControlA1 - THROTTLE_NEUTRAL) <= NEUTRAL_TOLERANCE;
+  if (!inputFresh || !inputNeutral) {
+    $('remoteSafetyStatus').textContent = !inputFresh
+      ? '無法解鎖：尚未收到最新控制器資料'
+      : '無法解鎖：請先將方向與油門回到中立位置';
+    refreshArmButton();
+    return;
+  }
+
+  pcArmPending = true;
   $('remoteSafetyStatus').textContent = '已送出 ARM 要求；等待 RX NodeMCU ARMED 確認...';
+  $('pcSafetyFullscreenStatus').textContent = '等待 RX NodeMCU 確認解鎖';
+  refreshArmButton();
   try {
     dataConn.send({type:'command', command:'ARM'});
+    clearTimeout(pcArmAckTimer);
+    pcArmAckTimer = setTimeout(() => {
+      if (!pcArmPending) return;
+      lockPCControl('ARM 確認逾時；未收到 RX ARMED', true);
+      $('pcDataStatus').textContent = 'ARM 確認逾時；系統保持 LOCKED';
+    }, 3500);
   } catch (error) {
-    $('resumeControlButton').disabled = false;
+    lockPCControl('ARM 要求傳送失敗：' + error.message, false);
     $('remoteSafetyStatus').textContent = 'ARM 要求傳送失敗：' + error.message;
   }
 }
@@ -531,6 +631,7 @@ async function connectSerial() {
     await serialPort.open({baudRate:9600});
     $('serialStatus').textContent = 'TX NodeMCU USB Serial 已開啟（9600 baud）';
     $('serialMiniStatus').textContent = '已連線';
+    refreshArmButton();
     serialReadLoopActive = true;
     readSerialLoop();
   } catch (error) {
@@ -549,7 +650,18 @@ async function readSerialLoop() {
       try {
         while (serialReadLoopActive) {
           const {value, done} = await serialReader.read();
-          if (done) break;
+          if (done) {
+            if (serialReadLoopActive) {
+              serialReadLoopActive = false;
+              serialPort = null;
+              lastControlInputAt = 0;
+              lockPCControl('TX USB Serial 已中斷', true);
+              $('serialStatus').textContent = 'TX USB Serial 已中斷';
+              $('serialMiniStatus').textContent = '未連線';
+              refreshArmButton();
+            }
+            break;
+          }
           if (value) {
             serialBuffer += decoder.decode(value, {stream:true});
             let index;
@@ -589,6 +701,10 @@ function processSerialLine(line) {
   if (!values) return;
   $('pcA0').textContent = values.a0;
   $('pcA1').textContent = values.a1;
+  latestControlA0 = values.a0;
+  latestControlA1 = values.a1;
+  lastControlInputAt = Date.now();
+  refreshArmButton();
 
   if (!pcSafetyLocked && dataConn && dataConn.open) {
     try {
@@ -620,6 +736,8 @@ async function disconnectSerial() {
   }
   $('serialStatus').textContent = 'USB Serial 已中斷';
   $('serialMiniStatus').textContent = '未連線';
+  lastControlInputAt = 0;
+  refreshArmButton();
   serialBuffer = '';
 }
 
@@ -672,14 +790,28 @@ function toggleFullscreen() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' && role === 'sender') {
-    lockPhoneControl('手機網頁進入背景');
+  if (document.visibilityState !== 'visible') {
+    if (role === 'sender') lockPhoneControl('手機網頁進入背景');
+    if (role === 'receiver') lockPCControl('電腦控制網頁進入背景', true);
   }
 });
 
 window.addEventListener('pagehide', () => {
   if (role === 'sender') lockPhoneControl('網頁離開');
+  if (role === 'receiver') lockPCControl('電腦網頁離開', true);
 });
+
+// 持續更新 ARM 按鈕就緒狀態；控制輸入中斷超過 500ms 時主動鎖定。
+setInterval(() => {
+  if (role !== 'receiver') return;
+  if (!pcSafetyLocked && lastControlInputAt > 0 &&
+      (Date.now() - lastControlInputAt) > CONTROL_INPUT_MAX_AGE_MS) {
+    lockPCControl('TX 控制資料逾時（超過 500ms）', true);
+    $('pcDataStatus').textContent = 'TX 控制資料逾時；已要求 RX LOCK';
+  } else {
+    refreshArmButton();
+  }
+}, 100);
 
 // 頁面初始一律鎖定；Flutter USB ACK 是唯一可解鎖來源。
 if (role === null) phoneControlArmed = false;
