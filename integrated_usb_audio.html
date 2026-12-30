@@ -68,8 +68,9 @@ hr{border:0;border-top:1px solid #52616b;margin:18px 0}
   <h3>手機端：影像與控制資料</h3>
   <video id="localVideo" autoplay muted playsinline></video>
   <p id="cameraInfo" class="small">等待開啟鏡頭</p>
-  <p id="micInfo">等待啟動相機與麥克風</p>
-  <p id="micTestStatus" class="small">麥克風會在啟動手機發射端時一起開啟，並隨影像傳送至電腦。</p>
+  <p id="micInfo">目前使用影像串流；麥克風未加入串流</p>
+  <button onclick="testMicrophone()">獨立測試麥克風</button>
+  <p id="micTestStatus">尚未測試麥克風</p>
   <hr>
   <h3>電腦 Peer ID（只需輸入一次）</h3>
   <input id="computerPeerID" placeholder="輸入電腦端顯示的 Peer ID" autocomplete="off">
@@ -106,7 +107,6 @@ hr{border:0;border-top:1px solid #52616b;margin:18px 0}
   </div>
   <p id="videoInfo" class="small">等待手機影像...</p>
   <p id="audioInfo">目前尚未收到音訊</p>
-  <button id="enableAudioButton" onclick="enableRemoteAudio()" disabled>開啟手機聲音</button>
   <button onclick="toggleFullscreen()">全螢幕</button>
   <hr>
   <h3>小貨車安全控制</h3>
@@ -144,8 +144,8 @@ const $ = id => document.getElementById(id);
 
 let role = null;
 let localStream = null;
+let microphoneStream = null;
 let mediaCall = null;
-let remoteMediaStream = null;
 let dataConn = null;
 let phoneAutoReconnectData = false;
 let phoneReconnectTimer = null;
@@ -275,25 +275,13 @@ peer.on('call', call => {
   call.answer();
   call.on('stream', async stream => {
     const video = $('remoteVideo');
-    remoteMediaStream = stream;
     video.srcObject = stream;
-    // 避免瀏覽器自動播放政策阻擋影像；使用者按「開啟手機聲音」後再解除靜音。
     video.muted = true;
-    const audioTracks = stream.getAudioTracks();
-    const hasLiveAudio = audioTracks.some(track => track.readyState === 'live');
-    $('enableAudioButton').disabled = !hasLiveAudio;
-    $('enableAudioButton').textContent = '開啟手機聲音';
-    $('audioInfo').textContent = hasLiveAudio
-      ? '已收到手機麥克風音訊；目前靜音，請按「開啟手機聲音」'
-      : '沒有收到手機音訊；請確認手機已啟動麥克風';
-    for (const track of audioTracks) {
-      track.onended = () => {
-        $('audioInfo').textContent = '手機麥克風音訊已停止';
-        $('enableAudioButton').disabled = true;
-      };
-    }
+    $('audioInfo').textContent = stream.getAudioTracks().length
+      ? '已收到手機音訊（預設靜音）'
+      : '沒有收到音訊（目前手機影像串流未加入麥克風）';
     try { await video.play(); } catch (_) {}
-    $('status').textContent = '手機影像／音訊串流已連線';
+    $('status').textContent = '手機影像已連線';
     startFPSMonitor(video);
   });
   call.on('close', () => resetRemoteVideo());
@@ -314,70 +302,72 @@ async function startSender() {
   $('senderPanel').style.display = 'block';
   $('receiverPanel').style.display = 'none';
   if (localStream) return;
+
+  // 第一步：先單獨啟動相機，避免麥克風權限或裝置問題連帶中止 FPV。
   try {
-    // 與早期 WebSocket 版本相同：啟動發射端時，同時取得相機與麥克風。
     localStream = await navigator.mediaDevices.getUserMedia({
-      audio:{
-        echoCancellation:true,
-        noiseSuppression:true,
-        autoGainControl:true
-      },
-      video:{
-        facingMode:{ideal:'environment'},
-        width:{ideal:1280},
-        height:{ideal:720},
-        frameRate:{ideal:60,max:60}
+      audio: false,
+      video: {
+        facingMode: {ideal: 'environment'},
+        width: {ideal: 1280},
+        height: {ideal: 720},
+        frameRate: {ideal: 60, max: 60}
       }
     });
+
     $('localVideo').srcObject = localStream;
     await $('localVideo').play();
-    const videoTrack = localStream.getVideoTracks()[0];
-    const audioTrack = localStream.getAudioTracks()[0];
-    const settings = videoTrack ? videoTrack.getSettings() : {};
-    $('cameraInfo').textContent = `實際解析度：${settings.width || '未知'} × ${settings.height || '未知'}／FPS：${settings.frameRate || '未知'}`;
-    $('micInfo').textContent = audioTrack
-      ? '麥克風：已開啟，正在傳送聲音（' + (audioTrack.label || '手機麥克風') + '）'
-      : '警告：沒有取得麥克風音軌';
-    $('micTestStatus').textContent = audioTrack && audioTrack.readyState === 'live'
-      ? '麥克風狀態正常，會與影像一起傳送至電腦。'
-      : '麥克風音軌未啟動，請檢查 Android 麥克風權限。';
-    $('status').textContent = '手機鏡頭與麥克風已啟動';
+    const settings = localStream.getVideoTracks()[0].getSettings();
+    $('cameraInfo').textContent = `實際解析度：${settings.width} × ${settings.height}／FPS：${settings.frameRate || '未知'}`;
+    $('status').textContent = '手機鏡頭已啟動';
     lockPhoneControl('手機端啟動');
   } catch (error) {
-    $('status').textContent = '無法啟動相機或麥克風：' + error.name + '：' + error.message;
-    $('micInfo').textContent = '相機／麥克風啟動失敗';
-    $('micTestStatus').textContent = '請確認 Android 相機及麥克風權限，並確認沒有其他 App 正在占用裝置。';
-    console.error(error);
+    $('status').textContent = '無法啟動鏡頭：' + error.name + '：' + error.message;
+    $('micInfo').textContent = '相機未啟動，無法建立影像串流';
+    console.error('Camera start failed:', error);
     if (localStream) localStream.getTracks().forEach(track => track.stop());
     localStream = null;
-  }
-}
-
-async function enableRemoteAudio() {
-  const video = $('remoteVideo');
-  if (!remoteMediaStream || !remoteMediaStream.getAudioTracks().some(track => track.readyState === 'live')) {
-    $('audioInfo').textContent = '目前沒有可播放的手機音訊';
     return;
   }
+
+  // 第二步：相機成功後再單獨啟動麥克風；失敗時保留相機影像。
+  $('micInfo').textContent = '正在啟動手機麥克風……';
   try {
-    video.muted = false;
-    video.volume = 1;
-    await video.play();
-    $('audioInfo').textContent = '手機麥克風聲音已開啟';
-    $('enableAudioButton').textContent = '關閉手機聲音';
-    $('enableAudioButton').onclick = muteRemoteAudio;
+    microphoneStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      },
+      video: false
+    });
+
+    const audioTrack = microphoneStream.getAudioTracks()[0];
+    if (!audioTrack) throw new Error('沒有取得音訊軌道');
+    localStream.addTrack(audioTrack);
+    $('micInfo').textContent = '麥克風：開啟，正在傳送聲音';
+    $('status').textContent = '手機鏡頭與麥克風均已啟動';
   } catch (error) {
-    video.muted = true;
-    $('audioInfo').textContent = '無法播放聲音：' + error.message + '；請再按一次開啟聲音';
+    console.error('Microphone start failed:', error);
+    if (microphoneStream) {
+      microphoneStream.getTracks().forEach(track => track.stop());
+      microphoneStream = null;
+    }
+    $('micInfo').textContent = '麥克風無法啟動：' + error.name + '：' + error.message + '；相機影像仍可使用';
+    $('status').textContent = '手機鏡頭已啟動；麥克風未啟動';
   }
 }
 
-function muteRemoteAudio() {
-  const video = $('remoteVideo');
-  video.muted = true;
-  $('audioInfo').textContent = '手機聲音已靜音';
-  $('enableAudioButton').textContent = '開啟手機聲音';
-  $('enableAudioButton').onclick = enableRemoteAudio;
+async function testMicrophone() {
+  $('micTestStatus').textContent = '正在測試手機麥克風……';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio:true, video:false});
+    const track = stream.getAudioTracks()[0];
+    $('micTestStatus').textContent = '麥克風測試成功：' + track.label + '（' + track.readyState + '）';
+    stream.getTracks().forEach(track => track.stop());
+  } catch (error) {
+    $('micTestStatus').textContent = '麥克風測試失敗：' + error.name + '：' + error.message;
+  }
 }
 
 function connectComputer() {
@@ -790,21 +780,20 @@ async function stopCamera() {
     localStream.getTracks().forEach(track => track.stop());
     localStream = null;
   }
+  if (microphoneStream) {
+    microphoneStream.getTracks().forEach(track => track.stop());
+    microphoneStream = null;
+  }
   $('localVideo').srcObject = null;
   $('cameraInfo').textContent = '鏡頭已停止';
   $('micInfo').textContent = '麥克風已停止';
-  $('status').textContent = '手機相機與麥克風已停止';
+  $('status').textContent = '手機鏡頭與麥克風已停止';
 }
 
 function resetRemoteVideo() {
   const video = $('remoteVideo');
   video.srcObject = null;
-  video.muted = true;
-  remoteMediaStream = null;
-  $('enableAudioButton').disabled = true;
-  $('enableAudioButton').textContent = '開啟手機聲音';
-  $('enableAudioButton').onclick = enableRemoteAudio;
-  $('audioInfo').textContent = '等待手機影像與音訊...';
+  $('audioInfo').textContent = '等待手機影像...';
   $('videoInfo').textContent = '等待手機影像...';
 }
 
